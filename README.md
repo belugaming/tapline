@@ -378,6 +378,8 @@ Global shortcuts work in every app (turn them off in **Settings**):
 
 Inside the app: ⌘Z / ⇧⌘Z undo and redo, ⌘B bypasses the EQ, ⌘K compares A/B, ⌘Q hides Tapline to the menu bar, ⌥⌘Q quits.
 
+**Shortcuts and Siri** (macOS): Tapline's actions are in the Shortcuts app: *Turn EQ On or Off*, *Turn Tapline On or Off*, *Apply Preset*, *Get Current Preset*, *Set Output Gain* and *Turn Correction On or Off* (room correction, crossfeed, Virtual Speakers, Listen as). Use them in a personal automation, for example **When Logic Pro opens → Turn EQ Off**, and **When Logic Pro closes → Turn EQ On** (app automations need macOS 26). Ask Siri "Turn off Tapline EQ", "Apply Warm in Tapline" or "Which Tapline preset is on". The actions change the running Tapline, on the current output.
+
 > **On Windows:** the panel opens from Tapline's icon in the notification area; right-click the icon to quit. The global shortcuts are Ctrl+Alt+Shift+P / B / K / L; inside the app Ctrl+Z / Ctrl+Y undo and redo, Ctrl+B bypasses the EQ and Ctrl+K compares A/B. Closing the window keeps Tapline in the notification area.
 
 <br clear="right">
