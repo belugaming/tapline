@@ -50,6 +50,8 @@ struct MenuBarPanel: View {
                     .disabled(model.currentOutput?.hasOutputVolume != true)
             }
 
+            HearingStatusRow()
+
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Toggle("EQ", isOn: Binding(get: { model.settings.eqEnabled }, set: { model.setEQEnabled($0) }))

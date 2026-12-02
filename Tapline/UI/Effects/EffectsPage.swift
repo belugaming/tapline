@@ -64,6 +64,8 @@ struct EffectsPage: View {
                     virtualSpeakersCard(fx)
 
                     loudnessCard(fx)
+
+                    HearingProtectionCard()
                 }
 
                 HStack {

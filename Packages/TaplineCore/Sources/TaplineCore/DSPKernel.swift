@@ -11,6 +11,14 @@ public struct KernelMeters: Sendable, Equatable {
     public var clippedSamples: UInt32 = 0
     public var ioCycles: UInt64 = 0
     public var sourcePeaks: [Float] = []
+    /// Running totals of the A-weighted output energy and its samples (see tl_meters).
+    public var levelEnergyL: Double = 0
+    public var levelEnergyR: Double = 0
+    public var levelSamples: UInt64 = 0
+    /// Treble guard: deepest cut since the last read, and running event counts.
+    public var trebleGuardReductionDB: Float = 0
+    public var trebleGuardSpikes: UInt32 = 0
+    public var trebleGuardCaps: UInt32 = 0
 
     public init() {}
 }
@@ -207,9 +215,9 @@ public final class DSPKernel: @unchecked Sendable {
 
     public func setSettings(_ settings: DSPSettings, sampleRate: Double, levelMatchedBypass: Bool = true,
                             simulation: DeviceSimulation? = nil, simulating: Bool = false,
-                            loudness: LoudnessCompensation? = nil) {
+                            loudness: LoudnessCompensation? = nil, protection: ProtectionParams? = nil) {
         var p = settings.kernelParams(sampleRate: sampleRate, levelMatchedBypass: levelMatchedBypass,
-                                      simulation: simulation, simulating: simulating, loudness: loudness)
+                                      simulation: simulation, simulating: simulating, loudness: loudness, protection: protection)
         tl_kernel_set_params(pointer, &p)
     }
 
@@ -218,6 +226,11 @@ public final class DSPKernel: @unchecked Sendable {
     public func setSpeakers(_ settings: DSPSettings, layout: SpeakerLayout?, firstChannel: Int = 0, sampleRate: Double) {
         var s = settings.kernelSpeakers(layout: layout, firstChannel: firstChannel, sampleRate: sampleRate)
         tl_kernel_set_speakers(pointer, &s)
+    }
+
+    /// The treble band's gain the tonal detector wants, in dB (0 or less). Lock-free.
+    public func setTrebleGuardTonalCut(_ db: Double) {
+        tl_kernel_set_guard_gain(pointer, Float(dbToLinear(min(0, db))))
     }
 
     public func setSourceGain(_ gain: Float, at index: Int) {
@@ -235,6 +248,12 @@ public final class DSPKernel: @unchecked Sendable {
         out.gainReductionDB = m.gain_reduction_db
         out.clippedSamples = m.clipped_samples
         out.ioCycles = m.io_cycles
+        out.levelEnergyL = m.level_energy_l
+        out.levelEnergyR = m.level_energy_r
+        out.levelSamples = m.level_samples
+        out.trebleGuardReductionDB = m.guard_reduction_db
+        out.trebleGuardSpikes = m.guard_spikes
+        out.trebleGuardCaps = m.guard_caps
         out.sourcePeaks = withUnsafeBytes(of: &m.source_peak) { raw in
             Array(raw.bindMemory(to: Float.self).prefix(min(sourceCount, Self.maxSources)))
         }

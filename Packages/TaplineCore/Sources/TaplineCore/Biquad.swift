@@ -180,7 +180,7 @@ extension DSPSettings {
     /// `loudness` fills the loudness compensation block (nil: off), with its headroom.
     public func kernelParams(sampleRate: Double, levelMatchedBypass: Bool = true,
                              simulation: DeviceSimulation? = nil, simulating: Bool = false,
-                             loudness: LoudnessCompensation? = nil) -> tl_params {
+                             loudness: LoudnessCompensation? = nil, protection: ProtectionParams? = nil) -> tl_params {
         var p = tl_params()
         tl_params_init(&p)
         p.eq_enabled = eqEnabled ? 1 : 0
@@ -237,7 +237,30 @@ extension DSPSettings {
                 }
             }
         }
+
+        if let protection { Self.apply(protection, to: &p) }
         return p
+    }
+
+    /// Hearing protection: a lower limiter ceiling (which switches the limiter on), the
+    /// sustained-level guard's attenuation, the treble guard and the level meter. Never a boost.
+    static func apply(_ protection: ProtectionParams, to p: inout tl_params) {
+        if let ceiling = protection.ceiling, ceiling.isFinite, ceiling > 0 {
+            let c = Float(min(ceiling, 1))
+            p.limiter_ceiling = p.limiter_enabled != 0 ? min(p.limiter_ceiling, c) : c
+            p.limiter_enabled = 1
+        }
+        if protection.attenuationDB < 0 {
+            p.output_gain *= Float(dbToLinear(max(protection.attenuationDB, -SustainedLevelGuard.maxAttenuationDB)))
+        }
+        if let sensitivity = protection.trebleGuard {
+            p.treble_guard.enabled = 1
+            p.treble_guard.spike_ratio = Float(pow(10, sensitivity.spikeDB / 10))
+            p.treble_guard.floor = Float(DigitalLevel.meanSquare(dbfs: -45))
+            p.treble_guard.min_gain = Float(dbToLinear(-TonalDetector.maxCutDB))
+            p.treble_guard.cap = protection.trebleCapDBFS.map { Float(DigitalLevel.meanSquare(dbfs: $0)) } ?? 0
+        }
+        p.level_meter = protection.levelMeter ? 1 : 0
     }
 
     /// The gain (0 or less) the loudness compensation plays with so it never raises the peak
