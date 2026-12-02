@@ -127,8 +127,17 @@ public struct EffectsSettings: Codable, Hashable, Sendable {
     public var limiterEnabled: Bool = true
     public var limiterCeilingDB: Double = -0.3
     public var outputGainDB: Double = 0
+    /// Loudness compensation: adds the bass (and a little treble) the ear loses at low
+    /// listening levels, following ISO 226 (see `LoudnessCompensation`).
+    public var loudnessEnabled: Bool = false
+    /// How loud full volume plays, in phon: the level at which the compensation is neutral.
+    public var loudnessReferencePhon: Double = 80
+    public var loudnessLevelSource: LoudnessLevelSource = .automatic
+    /// The listening level for outputs whose volume Tapline cannot read (or by choice), phon.
+    public var loudnessManualPhon: Double = 60
 
     public static let outputGainRange: ClosedRange<Double> = -24...12
+    public static let loudnessReferenceRange: ClosedRange<Double> = 60...100
     public static let defaultVirtualSpeakers = "sadie-ku100-room"
 
     public init() {}
@@ -147,6 +156,10 @@ public struct EffectsSettings: Codable, Hashable, Sendable {
         limiterEnabled = try c.decodeIfPresent(Bool.self, forKey: .limiterEnabled) ?? d.limiterEnabled
         limiterCeilingDB = try c.decodeIfPresent(Double.self, forKey: .limiterCeilingDB) ?? d.limiterCeilingDB
         outputGainDB = try c.decodeIfPresent(Double.self, forKey: .outputGainDB) ?? d.outputGainDB
+        loudnessEnabled = try c.decodeIfPresent(Bool.self, forKey: .loudnessEnabled) ?? d.loudnessEnabled
+        loudnessReferencePhon = try c.decodeIfPresent(Double.self, forKey: .loudnessReferencePhon) ?? d.loudnessReferencePhon
+        loudnessLevelSource = (try? c.decodeIfPresent(LoudnessLevelSource.self, forKey: .loudnessLevelSource)) ?? d.loudnessLevelSource
+        loudnessManualPhon = try c.decodeIfPresent(Double.self, forKey: .loudnessManualPhon) ?? d.loudnessManualPhon
     }
 }
 

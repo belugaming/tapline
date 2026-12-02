@@ -137,6 +137,7 @@ final class AppModel {
         meters.spectrumFrequencies = postAnalyzer.displayFrequencies
 
         devices.onChange = { [weak self] in self?.scheduleReconcile() }
+        devices.onVolumeChange = { [weak self] in self?.pushLoudness() }
         processes.onChange = { [weak self] in self?.scheduleReconcile() }
 
         // After sleep the HAL often tears down IO; rebuild the audio path.
@@ -329,11 +330,43 @@ final class AppModel {
 
     private func pushSettings() {
         guard engine.isRunning else { return }
-        engine.kernel.setSettings(settings, sampleRate: engine.sampleRate, levelMatchedBypass: levelMatchedBypass,
-                                  simulation: simulation, simulating: simulating)
+        pushParams()
         engine.kernel.setSpeakers(settings, layout: engine.speakerLayout, firstChannel: engine.speakerFirstChannel, sampleRate: engine.sampleRate)
         pushVirtualSpeakers()
         pushLinearPhase()
+    }
+
+    private func pushParams() {
+        engine.kernel.setSettings(settings, sampleRate: engine.sampleRate, levelMatchedBypass: levelMatchedBypass,
+                                  simulation: simulation, simulating: simulating, loudness: loudness)
+    }
+
+    /// The output's volume changed: loudness compensation follows it, if it is on and automatic.
+    private func pushLoudness() {
+        let fx = settings.effects
+        guard engine.isRunning, fx.loudnessEnabled, fx.loudnessLevelSource == .automatic else { return }
+        pushParams()
+    }
+
+    // MARK: - Loudness compensation
+
+    /// The output's volume in dB, when macOS has a volume control for it.
+    var outputVolumeDB: Double? { devices.outputVolumeDB }
+
+    /// Whether the listening level comes from the output's volume (automatic and available).
+    var loudnessFollowsVolume: Bool {
+        settings.effects.loudnessLevelSource == .automatic && outputVolumeDB != nil
+    }
+
+    /// The compensation playing now; nil while it is off.
+    var loudness: LoudnessCompensation? {
+        settings.effects.loudnessCompensation(outputVolumeDB: outputVolumeDB)
+    }
+
+    /// What the compensation takes off so it cannot clip (0 or less).
+    var loudnessHeadroomDB: Double {
+        guard let loudness else { return 0 }
+        return settings.loudnessHeadroomDB(loudness, sampleRate: engine.sampleRate)
     }
 
     /// Keeps the kernel's linear-phase FIR in step with the curve. A design takes about 10 ms

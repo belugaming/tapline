@@ -169,6 +169,23 @@ struct tl_kernel {
     float lim_attack;
     float lim_release;
 
+    // Loudness compensation. A new design crossfades in over TL_LOUDNESS_RAMP: `cur` plays, and
+    // while `fading`, `next` plays alongside it from a copy of its state (a filter whose
+    // coefficients jump, or glide, rings when the gains change a lot). A design that arrives
+    // during a fade waits for its end. Coefficients are [stage][b0, b1, b2, a1, a2], states
+    // [stage][z1, z2] for the pair (ld_z) and the other speakers (mc_ld_z), and their copies.
+    double ld_cur[TL_LOUDNESS_STAGES][5];
+    double ld_next[TL_LOUDNESS_STAGES][5];
+    float ld_cur_gain, ld_next_gain;
+    int32_t ld_fading;
+    float ld_t;
+    float ld_step;                 // per sample
+    double ld_z[2][TL_LOUDNESS_STAGES][2];
+    double ld_zn[2][TL_LOUDNESS_STAGES][2];
+    double mc_ld_z[TL_MAX_CHANNELS][TL_LOUDNESS_STAGES][2];
+    double mc_ld_zn[TL_MAX_CHANNELS][TL_LOUDNESS_STAGES][2];
+    float ld_tmp[TL_MAX_FRAMES];
+
     // Multichannel speakers. Their settings have a triple buffer of their own, like the
     // parameters. The front pair runs through buf_l / buf_r, the other channels through mc_buf.
     tl_speakers spk_slots[3];
@@ -247,6 +264,10 @@ void tl_params_init(tl_params *p) {
     }
     p->simulation.gain = 1.0f;
     p->simulation.width = 1.0f;
+    for (int i = 0; i < TL_LOUDNESS_STAGES; i++) {
+        p->loudness.stages[i].b0 = 1.0;
+    }
+    p->loudness.gain = 1.0f;
     p->preamp = 1.0f;
     p->output_gain = 1.0f;
     p->width = 1.0f;
@@ -683,6 +704,28 @@ static void configure_linear_phase(tl_kernel *k, double sample_rate) {
     k->lin_fade_step = (float)(1.0 / (0.030 * sample_rate));
 }
 
+// What a loudness block asks for: its coefficients and gain, or neutral while it is disabled.
+static void loudness_target(const tl_loudness *ld, double c[TL_LOUDNESS_STAGES][5], float *gain) {
+    for (int s = 0; s < TL_LOUDNESS_STAGES; s++) {
+        const tl_biquad *b = &ld->stages[s];
+        const int on = ld->enabled && b->active;
+        c[s][0] = on ? b->b0 : 1.0;
+        c[s][1] = on ? b->b1 : 0.0;
+        c[s][2] = on ? b->b2 : 0.0;
+        c[s][3] = on ? b->a1 : 0.0;
+        c[s][4] = on ? b->a2 : 0.0;
+    }
+    *gain = ld->enabled ? ld->gain : 1.0f;
+}
+
+static void loudness_jump(tl_kernel *k, const tl_loudness *ld) {
+    loudness_target(ld, k->ld_cur, &k->ld_cur_gain);
+    k->ld_fading = 0;
+    k->ld_t = 0.0f;
+    memset(k->ld_z, 0, sizeof(k->ld_z));
+    memset(k->mc_ld_z, 0, sizeof(k->mc_ld_z));
+}
+
 void tl_kernel_configure(tl_kernel *k, double sample_rate, const tl_layout *layout) {
     if (sample_rate < 8000.0) sample_rate = 48000.0;
     k->sample_rate = sample_rate;
@@ -707,6 +750,8 @@ void tl_kernel_configure(tl_kernel *k, double sample_rate, const tl_layout *layo
     k->sim_gain_current = p->simulation.gain;
     k->sim_width_current = p->simulation.width;
     k->sim_on = p->simulation.enabled ? 1 : 0;
+    loudness_jump(k, &p->loudness);
+    k->ld_step = (float)(1.0 / (TL_LOUDNESS_RAMP * sample_rate));
     for (int i = 0; i < TL_MAX_SOURCES; i++) {
         k->source_gain_current[i] = atomic_load(&k->source_gain_target[i]);
     }
@@ -805,6 +850,9 @@ static void sanitize_stages(tl_biquad *stages, int count) {
 static void sanitize_params(tl_params *p) {
     sanitize_stages(p->stages, TL_MAX_STAGES);
     sanitize_stages(p->simulation.stages, TL_MAX_SIM_STAGES);
+    sanitize_stages(p->loudness.stages, TL_LOUDNESS_STAGES);
+    // The compensation brings its own headroom and never boosts the level by itself.
+    if (!(p->loudness.gain >= 0.0f && p->loudness.gain <= 1.0f)) p->loudness.gain = 1.0f;
     if (!isfinite(p->preamp)) p->preamp = 0.0f;
     if (!isfinite(p->output_gain)) p->output_gain = 0.0f;
     if (!isfinite(p->balance)) p->balance = 0.0f;
@@ -971,6 +1019,87 @@ static void run_simulation(tl_kernel *k, const tl_simulation *sim, float *l, flo
     apply_gain_ramp(l, r, frames, &k->sim_gain_current, sim->gain);
     run_stages(sim->stages, TL_MAX_SIM_STAGES, k->sim_z, k->sim_was_active, l, r, frames);
     apply_width(l, r, frames, &k->sim_width_current, sim->width);
+}
+
+// MARK: - Loudness compensation (IO thread)
+
+// Starts a crossfade to `ld` when it differs from what plays and no fade runs, and returns
+// where this cycle's part of the fade ends. Whether anything must run: false while neutral.
+static int loudness_begin(tl_kernel *k, const tl_loudness *ld, uint32_t frames, float *t_end) {
+    if (!k->ld_fading) {
+        double c[TL_LOUDNESS_STAGES][5];
+        float g;
+        loudness_target(ld, c, &g);
+        if (memcmp(c, k->ld_cur, sizeof(c)) != 0 || g != k->ld_cur_gain) {
+            memcpy(k->ld_next, c, sizeof(c));
+            k->ld_next_gain = g;
+            memcpy(k->ld_zn, k->ld_z, sizeof(k->ld_z));
+            memcpy(k->mc_ld_zn, k->mc_ld_z, sizeof(k->mc_ld_z));
+            k->ld_fading = 1;
+            k->ld_t = 0.0f;
+        } else if (!ld->enabled) {
+            // Settled on neutral: nothing to do, and the shelves start clean next time.
+            memset(k->ld_z, 0, sizeof(k->ld_z));
+            memset(k->mc_ld_z, 0, sizeof(k->mc_ld_z));
+            *t_end = 0.0f;
+            return 0;
+        }
+    }
+    const float end = k->ld_t + k->ld_step * (float)frames;
+    *t_end = end > 1.0f ? 1.0f : end;
+    return 1;
+}
+
+// The headroom gain, then both shelves, on one channel.
+static void loudness_filter(const double (*c)[5], float gain, double (*z)[2], float *x, uint32_t frames) {
+    for (int s = 0; s < TL_LOUDNESS_STAGES; s++) {
+        const double b0 = c[s][0], b1 = c[s][1], b2 = c[s][2], a1 = c[s][3], a2 = c[s][4];
+        const double g = s == 0 ? (double)gain : 1.0;
+        double z1 = z[s][0], z2 = z[s][1];
+        for (uint32_t i = 0; i < frames; i++) {
+            const double in = (double)x[i] * g;
+            const double out = b0 * in + z1;
+            z1 = b1 * in - a1 * out + z2;
+            z2 = b2 * in - a2 * out;
+            x[i] = (float)out;
+        }
+        if (!isfinite(z1) || !isfinite(z2)) { z1 = 0; z2 = 0; }
+        if (fabs(z1) < 1e-30) z1 = 0;
+        if (fabs(z2) < 1e-30) z2 = 0;
+        z[s][0] = z1;
+        z[s][1] = z2;
+    }
+}
+
+// One channel: what plays, crossfaded towards the next design while a fade runs.
+static void loudness_run(tl_kernel *k, double (*z)[2], double (*zn)[2], float *x, uint32_t frames, float t_end) {
+    if (!k->ld_fading) {
+        loudness_filter((const double (*)[5])k->ld_cur, k->ld_cur_gain, z, x, frames);
+        return;
+    }
+    float *y = k->ld_tmp;
+    memcpy(y, x, frames * sizeof(float));
+    loudness_filter((const double (*)[5])k->ld_cur, k->ld_cur_gain, z, x, frames);
+    loudness_filter((const double (*)[5])k->ld_next, k->ld_next_gain, zn, y, frames);
+    const float t0 = k->ld_t, dt = (t_end - t0) / (float)frames;
+    for (uint32_t i = 0; i < frames; i++) {
+        const float t = t0 + dt * (float)(i + 1);
+        x[i] += (y[i] - x[i]) * t;
+    }
+}
+
+// After every channel ran: moves the fade on, and at its end the next design takes over.
+static void loudness_end(tl_kernel *k, float t_end) {
+    if (!k->ld_fading) return;
+    k->ld_t = t_end;
+    if (t_end >= 1.0f) {
+        memcpy(k->ld_cur, k->ld_next, sizeof(k->ld_cur));
+        k->ld_cur_gain = k->ld_next_gain;
+        memcpy(k->ld_z, k->ld_zn, sizeof(k->ld_z));
+        memcpy(k->mc_ld_z, k->mc_ld_zn, sizeof(k->mc_ld_z));
+        k->ld_fading = 0;
+        k->ld_t = 0.0f;
+    }
 }
 
 // MARK: - Multichannel speakers (IO thread)
@@ -1472,6 +1601,22 @@ static void process_pair(tl_kernel *k, const tl_params *p, const tl_speakers *sp
 
     // 3c. Multichannel: the EQ on the other speakers too.
     if (mc) mc_run_eq(k, p, sp, L, frames);
+
+    // 3d. Loudness compensation, on every speaker (the LFE too: it carries the deep bass).
+    {
+        float t_end;
+        if (loudness_begin(k, &p->loudness, frames, &t_end)) {
+            loudness_run(k, k->ld_z[0], k->ld_zn[0], l, frames, t_end);
+            loudness_run(k, k->ld_z[1], k->ld_zn[1], r, frames, t_end);
+            if (mc) {
+                for (int c = 0; c < L->channel_count; c++) {
+                    if (mc_is_pair(L, c) || L->channel_role[c] == TL_ROLE_PASS) continue;
+                    loudness_run(k, k->mc_ld_z[c], k->mc_ld_zn[c], k->mc_buf[c], frames, t_end);
+                }
+            }
+            loudness_end(k, t_end);
+        }
+    }
 
     // 4. Channel utilities (the front pair only on a multichannel layout)
     if (p->swap_channels) {

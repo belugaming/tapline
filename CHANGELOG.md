@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Loudness compensation** (Effects): at low volume the ear hears less bass and a little less treble. Tapline now adds them back as you turn down, following the ISO 226:2023 equal-loudness contours, with up to +12 dB of bass and a gentle treble lift. Set **Reference** once to how loud the output plays at full volume (80 phon is a loud, studio-like level); the compensation is neutral there and grows as you turn the volume down. Tapline follows the output's volume in macOS; for a DAC whose volume is on its own knob (an RME ADI-2, for example), macOS cannot see the level, so set the **Listening level** by hand instead. Tapline switches to the manual level by itself when the output has no volume control. Volume changes glide in smoothly, and the compensation takes off as much level as it adds bass, on top of what the preamp already leaves, so it never clips. It is saved per device.
+
 ## [0.7.0] - 2026-11-03
 
 ### Added

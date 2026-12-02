@@ -177,8 +177,10 @@ extension DSPSettings {
     /// Builds the C parameter block for the realtime kernel. With `levelMatchedBypass`, the
     /// bypassed signal plays at the loudness of the EQ (see `bypassGainDB`), else at unity.
     /// `simulation` fills the kernel's "Listen as" block, which plays while `simulating`.
+    /// `loudness` fills the loudness compensation block (nil: off), with its headroom.
     public func kernelParams(sampleRate: Double, levelMatchedBypass: Bool = true,
-                             simulation: DeviceSimulation? = nil, simulating: Bool = false) -> tl_params {
+                             simulation: DeviceSimulation? = nil, simulating: Bool = false,
+                             loudness: LoudnessCompensation? = nil) -> tl_params {
         var p = tl_params()
         tl_params_init(&p)
         p.eq_enabled = eqEnabled ? 1 : 0
@@ -223,7 +225,40 @@ extension DSPSettings {
                 : simulation.makeupGainDB(after: self, sampleRate: sampleRate, levelMatchedBypass: levelMatchedBypass)
             p.simulation = simulation.kernelBlock(sampleRate: sampleRate, makeupDB: makeup, enabled: simulating)
         }
+
+        if let loudness, !loudness.isNeutral {
+            p.loudness.enabled = 1
+            p.loudness.gain = Float(dbToLinear(loudnessHeadroomDB(loudness, sampleRate: sampleRate)))
+            let shelves = loudness.bands
+            withUnsafeMutableBytes(of: &p.loudness.stages) { raw in
+                let ptr = raw.bindMemory(to: tl_biquad.self)
+                for (i, band) in shelves.enumerated() where i < Int(TL_LOUDNESS_STAGES) {
+                    ptr[i] = BiquadCoefficients(band: band, sampleRate: sampleRate).cValue()
+                }
+            }
+        }
         return p
+    }
+
+    /// The gain (0 or less) the loudness compensation plays with so it never raises the peak
+    /// gain of the chain: the EQ's own boosts are covered by the preamp (automatic, or the
+    /// user's), so only what the shelves add on top of the EQ's largest boost is taken off.
+    /// Anything left (Listen As, a hot master) is the limiter's.
+    public func loudnessHeadroomDB(_ loudness: LoudnessCompensation, sampleRate: Double) -> Double {
+        guard !loudness.isNeutral else { return 0 }
+        let probe = ResponseCurve.logFrequencies(count: 240)
+        let shelves = probe.map { loudness.responseDB(at: $0, sampleRate: sampleRate) }
+        let bands = eqEnabled ? activeBands.map { $0.clamped() } : []
+        let channels: [EQChannels?] = bands.contains { $0.channels != .both } ? [.left, .right] : [nil]
+        var extra = 0.0
+        for channel in channels {
+            let eq = bands.isEmpty ? [Double](repeating: 0, count: probe.count)
+                : ResponseCurve.responseDB(bands: bands, frequencies: probe, sampleRate: sampleRate, channel: channel)
+            let eqPeak = max(0, eq.max() ?? 0)
+            let combined = zip(eq, shelves).map { $0 + $1 }.max() ?? 0
+            extra = max(extra, combined - eqPeak)
+        }
+        return -extra.clamped(to: 0...(LoudnessCompensation.maxBassDB + LoudnessCompensation.maxTrebleDB))
     }
 
     /// The EQ stages (in `kernelParams`' slots) that LFE channels leave out: boosts above 120 Hz.
