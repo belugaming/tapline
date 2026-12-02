@@ -167,9 +167,12 @@ private let rmeSample = """
         base.lowSmoothingOctaves = 1.0 / 12
         let result = EQFitter.fit(measurement: measured, target: RoomResponse.flatTarget(), options: ADI2Preset.fitOptions(base))
 
-        #expect(result.bands.count <= 5)
-        #expect(result.bands.filter { $0.frequency < 200 }.count <= 3)
-        #expect(result.bands.allSatisfy { $0.type == .peak && abs($0.gain) <= 12 })
+        let bells = result.bands.filter { $0.type == .peak }
+        #expect(bells.count <= 5)
+        #expect(bells.filter { $0.frequency < 200 }.count <= 3)
+        #expect(result.bands.allSatisfy { abs($0.gain) <= 12 })
+        // Besides the bells only the Bass shelf (the measurement has nothing for Treble).
+        #expect(result.bands.allSatisfy { $0.type == .peak || ($0.type == .lowShelf && (20...150).contains($0.frequency)) })
         #expect(result.bands.allSatisfy { abs($0.gain * 2 - ($0.gain * 2).rounded()) < 1e-9 }, "gain steps: \(result.bands.map(\.gain))")
         #expect(result.bands.allSatisfy { abs($0.q * 10 - ($0.q * 10).rounded()) < 1e-6 }, "Q steps: \(result.bands.map(\.q))")
         #expect(result.errorAfterDB < result.errorBeforeDB * 0.75, "\(result.errorBeforeDB) -> \(result.errorAfterDB)")
@@ -177,6 +180,87 @@ private let rmeSample = """
         let file = try ADI2Preset.export(left: result.bands, name: "Room")
         let back = try ADI2Preset.parse(file).bands
         #expect(Set(back.map(\.frequency)) == Set(result.bands.map(\.frequency)))
+    }
+
+    /// Speakers near a wall: a broad bass hump plus three room modes.
+    private func boomyRoom(offset: Double = 0) -> FrequencyResponse {
+        let grid = EQFitter.grid
+        let room = ResponseCurve.responseDB(bands: [
+            EQBand(type: .lowShelf, frequency: 90, gain: 6, q: 0.7),
+            EQBand(frequency: 48 + offset, gain: 6, q: 6), EQBand(frequency: 75, gain: 5, q: 5), EQBand(frequency: 140 + offset, gain: 5, q: 6),
+        ], frequencies: grid, sampleRate: 48_000)
+        return FrequencyResponse(frequencies: grid, levels: room.map { 80 + $0 })
+    }
+
+    private var roomOptions: EQFitter.Options {
+        var base = EQFitter.Options()
+        base.correctOnlyBelow = 500
+        base.maxBoostDB = 3
+        base.maxCutDB = 15
+        base.maxQ = 10
+        base.lowSmoothingOctaves = 1.0 / 12
+        return base
+    }
+
+    @Test func usesTheBassShelfForABroadHump() throws {
+        let options = ADI2Preset.fitOptions(roomOptions)
+        let result = EQFitter.fit(measurement: boomyRoom(), target: RoomResponse.flatTarget(), options: options)
+        let shelves = result.bands.filter { $0.type != .peak }
+        #expect(shelves.count == 1)
+        let bass = try #require(shelves.first)
+        #expect(bass.type == .lowShelf && bass.gain < 0)
+        #expect((20...150).contains(bass.frequency) && bass.frequency == bass.frequency.rounded())
+        #expect((0.5...1.5).contains(bass.q) && abs(bass.q * 10 - (bass.q * 10).rounded()) < 1e-6)
+        #expect(abs(bass.gain * 2 - (bass.gain * 2).rounded()) < 1e-9)
+        #expect(result.bands.filter { $0.type == .peak }.count <= 5)
+
+        // Better than the five bells alone.
+        var bellsOnly = options
+        bellsOnly.shelfSlots = nil
+        let without = EQFitter.fit(measurement: boomyRoom(), target: RoomResponse.flatTarget(), options: bellsOnly)
+        #expect(result.errorAfterDB < without.errorAfterDB, "\(without.errorAfterDB) -> \(result.errorAfterDB)")
+
+        // The shelf goes to Bass and is loaded with the preset.
+        let file = try ADI2Preset.export(left: result.bands, name: "Room")
+        #expect(file.contains("<val e=\"Load BT w. EQ\" v=\"1.00,\"/>"))
+        let back = try ADI2Preset.parse(file).bands
+        #expect(back.first { $0.type == .lowShelf }?.gain == bass.gain)
+    }
+
+    @Test func checksANewMeasurementAgainstThePrediction() throws {
+        let options = ADI2Preset.fitOptions(roomOptions)
+        let before = EQFitter.fit(measurement: boomyRoom(), target: RoomResponse.flatTarget(), options: options)
+        let data = try JSONEncoder().encode(RoomReference(combined: before))
+        let reference = try JSONDecoder().decode(RoomReference.self, from: data)
+
+        // The room as the ADI-2 should leave it: the measurement with the correction applied.
+        let grid = EQFitter.grid
+        let eq = ResponseCurve.responseDB(bands: before.bands, frequencies: grid, sampleRate: 48_000)
+        let corrected = FrequencyResponse(frequencies: grid, levels: zip(boomyRoom().resampled(to: grid), eq).map(+))
+        let after = EQFitter.fit(measurement: corrected, target: RoomResponse.flatTarget(), options: options)
+        let check = try #require(reference.check(after, upTo: 500))
+        #expect(check.offPredictionDB < 0.5, "\(check)")
+        #expect(abs(check.nowDB - before.errorAfterDB) < 0.5)
+        #expect(check.beforeDB == before.errorBeforeDB)
+
+        // Without the correction the new measurement is far from the prediction.
+        let uncorrected = try #require(reference.check(before, upTo: 500))
+        #expect(uncorrected.offPredictionDB > 1.5)
+    }
+
+    @Test func bothChannelsShareTheFixedShelf() throws {
+        var options = ADI2Preset.fitOptions(roomOptions)
+        let combined = EQFitter.fit(measurement: boomyRoom(offset: 4), target: RoomResponse.flatTarget(), options: options)
+        options.fixedBands = combined.bands.filter { $0.type != .peak }
+        #expect(!options.fixedBands.isEmpty)
+        let left = EQFitter.fit(measurement: boomyRoom(), target: RoomResponse.flatTarget(), options: options)
+        let right = EQFitter.fit(measurement: boomyRoom(offset: 8), target: RoomResponse.flatTarget(), options: options)
+        #expect(left.bands.filter { $0.type != .peak } == options.fixedBands)
+        #expect(right.bands.filter { $0.type != .peak } == options.fixedBands)
+        #expect(left.bands.filter { $0.type == .peak }.count <= 5)
+        // Dual EQ takes it: one Bass for both, own bells per channel.
+        let file = try ADI2Preset.export(left: left.bands, right: right.bands, name: "Room L/R")
+        #expect(try ADI2Preset.parse(file).bands.filter { $0.type == .lowShelf }.count == 1)
     }
 }
 

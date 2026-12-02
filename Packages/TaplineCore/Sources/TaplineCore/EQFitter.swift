@@ -33,9 +33,15 @@ public enum EQFitter {
         /// Smoothing width in octaves below 1 kHz.
         public var lowSmoothingOctaves: Double = 1.0 / 6
         /// Fixed bell slots of a hardware EQ. When set, the fit uses at most one
-        /// bell per slot, each within its slot's limits, and no shelves;
-        /// `maxFilters` is ignored.
+        /// bell per slot, each within its slot's limits, and shelves only as
+        /// `shelfSlots` allows; `maxFilters` is ignored.
         public var slots: [Slot]?
+        /// Shelves the hardware has besides its bell slots, such as the ADI-2's
+        /// Bass and Treble. Only used with `slots`.
+        public var shelfSlots: ShelfSlots?
+        /// Filters applied as they are and not fitted, outside the slots: for
+        /// example shelves both channels share, chosen by an earlier fit.
+        public var fixedBands: [EQBand] = []
         /// Round the result to the steps a hardware EQ can be set to.
         public var gainStepDB: Double?
         public var qStep: Double?
@@ -55,15 +61,29 @@ public enum EQFitter {
     public struct Slot: Sendable, Equatable {
         public var frequencyRange: ClosedRange<Double>
         public var qRange: ClosedRange<Double>
+        /// The frequency step, when it is not the usual 1 / 10 / 100 Hz.
+        public var frequencyStep: Double?
 
-        public init(frequencyRange: ClosedRange<Double>, qRange: ClosedRange<Double>) {
+        public init(frequencyRange: ClosedRange<Double>, qRange: ClosedRange<Double>, frequencyStep: Double? = nil) {
             self.frequencyRange = frequencyRange
             self.qRange = qRange
+            self.frequencyStep = frequencyStep
         }
 
         public func accepts(frequency: Double, q: Double) -> Bool {
             frequency >= frequencyRange.lowerBound - 1e-6 && frequency <= frequencyRange.upperBound + 1e-6
                 && q >= qRange.lowerBound - 1e-6 && q <= qRange.upperBound + 1e-6
+        }
+    }
+
+    /// A hardware EQ's own low and high shelf.
+    public struct ShelfSlots: Sendable, Equatable {
+        public var low: Slot?
+        public var high: Slot?
+
+        public init(low: Slot?, high: Slot?) {
+            self.low = low
+            self.high = high
         }
     }
 
@@ -218,6 +238,8 @@ private struct Model {
         var log2f: Double
         var gain: Double
         var logq: Double
+        /// Given by `fixedBands`: kept as it is.
+        var locked = false
 
         var frequency: Double { pow(2, log2f) }
         var q: Double { exp(logq) }
@@ -266,7 +288,17 @@ private struct Model {
     /// Whether the filters fit the hardware slots (always true without slots).
     func fitsSlots(_ list: [Filter]) -> Bool {
         guard let slots = options.slots else { return true }
-        return EQFitter.assign(list.map { ($0.frequency, $0.q) }, to: slots) != nil
+        return EQFitter.assign(list.filter(\.isSlotted).map { ($0.frequency, $0.q) }, to: slots) != nil
+    }
+
+    /// The hardware shelf a shelf goes to, if the hardware has one.
+    func shelfSlot(_ kind: Kind) -> EQFitter.Slot? {
+        guard options.slots != nil, let shelves = options.shelfSlots else { return nil }
+        switch kind {
+        case .lowShelf: return shelves.low
+        case .highShelf: return shelves.high
+        case .peak: return nil
+        }
     }
 
     // Bounds per kind
@@ -277,12 +309,13 @@ private struct Model {
             let fr = peakFrequencyRange, qr = peakQRange
             x.log2f = x.log2f.clamped(to: log2(fr.lowerBound)...log2(fr.upperBound))
             x.logq = x.logq.clamped(to: log(qr.lowerBound)...log(qr.upperBound))
-        case .lowShelf:
-            x.log2f = x.log2f.clamped(to: log2(40)...log2(250))
-            x.logq = x.logq.clamped(to: log(0.4)...log(1.2))
-        case .highShelf:
-            x.log2f = x.log2f.clamped(to: log2(4000)...log2(14_000))
-            x.logq = x.logq.clamped(to: log(0.4)...log(1.2))
+        case .lowShelf, .highShelf:
+            let defaults = x.kind == .lowShelf
+                ? EQFitter.Slot(frequencyRange: 40...250, qRange: 0.4...1.2)
+                : EQFitter.Slot(frequencyRange: 4000...14_000, qRange: 0.4...1.2)
+            let slot = shelfSlot(x.kind) ?? defaults
+            x.log2f = x.log2f.clamped(to: log2(slot.frequencyRange.lowerBound)...log2(slot.frequencyRange.upperBound))
+            x.logq = x.logq.clamped(to: log(slot.qRange.lowerBound)...log(slot.qRange.upperBound))
         }
         x.gain = x.gain.clamped(to: -options.maxCutDB...options.maxBoostDB)
         return x
@@ -310,7 +343,7 @@ private struct Model {
     }
 
     mutating func add(_ x: Filter) {
-        let x = clamp(x)
+        let x = x.locked ? x : clamp(x)
         let r = response(of: x)
         filters.append(x)
         responses.append(r)
@@ -322,23 +355,36 @@ private struct Model {
         return idx.reduce(0) { $0 + values[$1] } / Double(max(idx.count, 1))
     }
 
+    /// Filters that count against the budget: every fitted one, or with hardware slots the bells.
+    var budgeted: Int { filters.filter { !$0.locked && (options.slots == nil || $0.kind == .peak) }.count }
+
     mutating func fit() {
         let budget = max(1, options.slots?.count ?? options.maxFilters)
 
-        // Shelves for broad bass / treble trends (hardware slots take bells only).
-        if options.slots == nil {
-            let bass = mean(of: c, from: 20, to: 60)
-            if abs(bass) > 0.5, filters.count < budget, options.keepBassBelow == nil {
+        for band in options.fixedBands where band.isEnabled && band.type.usesGain {
+            let kind: Kind = band.type == .lowShelf ? .lowShelf : (band.type == .highShelf ? .highShelf : .peak)
+            add(Filter(kind: kind, log2f: log2(band.frequency), gain: band.gain, logq: log(band.q), locked: true))
+        }
+        func free(_ kind: Kind) -> Bool {
+            guard !filters.contains(where: { $0.kind == kind }) else { return false }
+            return options.slots == nil ? budgeted < budget : shelfSlot(kind) != nil
+        }
+
+        // Shelves for broad bass / treble trends: in software, or in shelves the hardware has besides its bells.
+        if options.slots == nil || options.shelfSlots != nil {
+            // A hardware shelf costs no bell, so it also takes a broad bass hump.
+            let bass = options.slots == nil ? mean(of: c, from: 20, to: 60) : mean(of: c, from: 25, to: 100)
+            if abs(bass) > 0.5, free(.lowShelf), options.keepBassBelow == nil {
                 add(Filter(kind: .lowShelf, log2f: log2(105), gain: bass, logq: log(0.71)))
             }
             let treble = mean(of: c, from: 10_000, to: 14_000)
-            if abs(treble) > 0.5, filters.count < budget, options.correctOnlyBelow == nil {
+            if abs(treble) > 0.5, free(.highShelf), options.correctOnlyBelow == nil {
                 add(Filter(kind: .highShelf, log2f: log2(10_000), gain: treble * 0.6, logq: log(0.71)))
             }
             refine()
         }
 
-        while filters.count < budget {
+        while budgeted < budget {
             // Largest weighted residual in the band we trust, among the spots a free slot can take.
             let range = peakFrequencyRange
             let candidates = f.indices
@@ -373,7 +419,7 @@ private struct Model {
 
         // Drop filters that ended up doing nothing, and boosts above the ceiling.
         var keep: [Int] = []
-        for (i, x) in filters.enumerated() where abs(x.gain) >= 0.25 {
+        for (i, x) in filters.enumerated() where x.locked || abs(x.gain) >= 0.25 {
             if let ceiling = options.noBoostAbove, x.gain > 0, x.kind != .lowShelf, x.frequency > ceiling { continue }
             keep.append(i)
         }
@@ -400,16 +446,24 @@ private struct Model {
     /// Rounds every filter to the hardware's steps and keeps it inside its slot.
     mutating func quantize() {
         guard options.slots != nil || options.gainStepDB != nil || options.qStep != nil else { return }
-        for k in filters.indices {
+        for k in filters.indices where !filters[k].locked {
             var x = filters[k]
             if let step = options.gainStepDB, step > 0 { x.gain = (x.gain / step).rounded() * step }
             if let step = options.qStep, step > 0 { x.logq = log(max(step, (x.q / step).rounded() * step)) }
-            if options.slots != nil { x.log2f = log2(EQFitter.roundedFrequency(x.frequency)) }
+            if options.slots != nil {
+                let step = shelfSlot(x.kind)?.frequencyStep
+                x.log2f = log2(step.map { (x.frequency / $0).rounded() * $0 } ?? EQFitter.roundedFrequency(x.frequency))
+            }
+            if let slot = shelfSlot(x.kind) {
+                x.log2f = x.log2f.clamped(to: log2(slot.frequencyRange.lowerBound)...log2(slot.frequencyRange.upperBound))
+                x.logq = x.logq.clamped(to: log(slot.qRange.lowerBound)...log(slot.qRange.upperBound))
+            }
             filters[k] = x
         }
-        if let slots = options.slots, let placement = EQFitter.assign(filters.map { ($0.frequency, $0.q) }, to: slots) ?? relaxedPlacement(slots) {
-            for k in filters.indices {
-                let slot = slots[placement[k]]
+        let slotted = filters.indices.filter { filters[$0].isSlotted }
+        if let slots = options.slots, let placement = EQFitter.assign(slotted.map { (filters[$0].frequency, filters[$0].q) }, to: slots) ?? relaxedPlacement(slots, slotted) {
+            for (j, k) in slotted.enumerated() {
+                let slot = slots[placement[j]]
                 filters[k].log2f = filters[k].log2f.clamped(to: log2(slot.frequencyRange.lowerBound)...log2(slot.frequencyRange.upperBound))
                 filters[k].logq = filters[k].logq.clamped(to: log(slot.qRange.lowerBound)...log(slot.qRange.upperBound))
             }
@@ -419,9 +473,9 @@ private struct Model {
     }
 
     /// Placement by frequency alone, for when rounding nudged a Q just past a limit.
-    private func relaxedPlacement(_ slots: [EQFitter.Slot]) -> [Int]? {
+    private func relaxedPlacement(_ slots: [EQFitter.Slot], _ indices: [Int]) -> [Int]? {
         let loose = slots.map { EQFitter.Slot(frequencyRange: $0.frequencyRange, qRange: 0...1000) }
-        return EQFitter.assign(filters.map { ($0.frequency, $0.q) }, to: loose)
+        return EQFitter.assign(indices.map { (filters[$0].frequency, filters[$0].q) }, to: loose)
     }
 
     /// Coordinate pattern search over (log2 f, gain, ln q) of every filter.
@@ -434,7 +488,7 @@ private struct Model {
         while scale > 0.015, passes < maxPasses {
             passes += 1
             var improved = false
-            for k in filters.indices {
+            for k in filters.indices where !filters[k].locked {
                 for param in 0..<3 {
                     for direction in [1.0, -1.0] {
                         var x = filters[k]
@@ -469,10 +523,17 @@ private struct Model {
     }
 
     var bands: [EQBand] {
+        // Fixed bands come back exactly as given, so both channels share them bit for bit.
+        let fixed = options.fixedBands.filter { $0.isEnabled && $0.type.usesGain }
         let order: (Filter) -> Int = { $0.kind == .lowShelf ? 0 : ($0.kind == .peak ? 1 : 2) }
         return filters
             .sorted { order($0) != order($1) ? order($0) < order($1) : $0.frequency < $1.frequency }
             .map { x in
+                if x.locked, let band = fixed.first(where: { abs(log2($0.frequency) - x.log2f) < 1e-9 && $0.gain == x.gain }) {
+                    var b = band
+                    b.channels = .both
+                    return b
+                }
                 let type: FilterType = x.kind == .peak ? .peak : (x.kind == .lowShelf ? .lowShelf : .highShelf)
                 return EQBand(type: type,
                               frequency: (x.frequency).rounded(),
@@ -480,4 +541,9 @@ private struct Model {
                               q: (x.q * 100).rounded() / 100)
             }
     }
+}
+
+private extension Model.Filter {
+    /// Fitted bells take the hardware's bell slots; shelves and fixed filters stay outside.
+    var isSlotted: Bool { kind == .peak && !locked }
 }
