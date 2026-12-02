@@ -24,6 +24,8 @@ final class AppModel {
     let devices = AudioDeviceCenter()
     let processes = AudioProcessCenter()
     let meters = LiveMeters()
+    /// Hearing protection: the level estimate, the dose, the guards and their notifications.
+    let hearing = HearingMonitor()
     let speakers = VirtualSpeakerLibrary()
     @ObservationIgnored let engine = TapEngine()
 
@@ -147,7 +149,7 @@ final class AppModel {
         meters.spectrumFrequencies = postAnalyzer.displayFrequencies
 
         devices.onChange = { [weak self] in self?.scheduleReconcile() }
-        devices.onVolumeChange = { [weak self] in self?.pushLoudness() }
+        devices.onVolumeChange = { [weak self] in self?.volumeChanged() }
         processes.onChange = { [weak self] in self?.scheduleReconcile() }
 
         // After sleep the HAL often tears down IO; rebuild the audio path.
@@ -164,7 +166,10 @@ final class AppModel {
         }
         // ⌥⌘Q, the menu bar's quit, logging out: write what the debounced save has not yet.
         terminateObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.flushPendingSave() }
+            MainActor.assumeIsolated {
+                self?.flushPendingSave()
+                self?.hearing.saveDose()
+            }
         }
         if !DebugSnapshot.isDevelopmentMode { updateShortcuts() }
 
@@ -350,14 +355,26 @@ final class AppModel {
     private func pushParams() {
         // An ABX trial plays its own EQ state (playingSettings); loudness follows the stored settings.
         engine.kernel.setSettings(playingSettings, sampleRate: engine.sampleRate, levelMatchedBypass: levelMatchedBypass,
-                                  simulation: simulation, simulating: simulating, loudness: loudness)
+                                  simulation: simulation, simulating: simulating, loudness: loudness,
+                                  protection: hearing.protectionParams(uid: currentDeviceUID, volumeDB: outputVolumeDB))
     }
 
-    /// The output's volume changed: loudness compensation follows it, if it is on and automatic.
-    private func pushLoudness() {
+    /// The output's volume changed: loudness compensation (on and automatic) and the hearing
+    /// protection's ceiling (which holds in dB SPL) follow it.
+    private func volumeChanged() {
         let fx = settings.effects
-        guard engine.isRunning, fx.loudnessEnabled, fx.loudnessLevelSource == .automatic else { return }
+        let loudnessFollows = fx.loudnessEnabled && fx.loudnessLevelSource == .automatic
+        guard engine.isRunning, loudnessFollows || hearingSettings.ceilingEnabled else { return }
         pushParams()
+    }
+
+    // MARK: - Hearing protection
+
+    var hearingSettings: HearingProtectionSettings { hearing.settings(for: currentDeviceUID) }
+
+    func updateHearing(_ change: (inout HearingProtectionSettings) -> Void) {
+        hearing.update(currentDeviceUID, change)
+        if engine.isRunning { pushParams() }
     }
 
     // MARK: - Loudness compensation
@@ -530,6 +547,13 @@ final class AppModel {
         let seconds = min(dt, 0.5)
         guardAgainstRunaway(reading, seconds: seconds)
         watchdog(reading, seconds: seconds)
+        let sources = zip(keys, reading.sourcePeaks).map { key, peak in
+            HearingMonitor.Source(name: key == TapSourceSpec.mainKey ? nil : appSettings[key]?.name, peak: peak)
+        }
+        if hearing.tick(reading, kernel: engine.kernel, sampleRate: engine.sampleRate, volumeDB: outputVolumeDB,
+                        uid: currentDeviceUID, sources: sources, seconds: seconds) {
+            pushParams()
+        }
         #if DEBUG
         tickCount += 1
         if tickCount % 60 == 0 {

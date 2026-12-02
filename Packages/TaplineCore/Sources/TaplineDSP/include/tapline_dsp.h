@@ -99,6 +99,19 @@ typedef struct {
     int32_t enabled;
 } tl_loudness;
 
+/// Treble guard: ducks the 2 ... 12 kHz band (a Linkwitz-Riley split, so it changes nothing
+/// audible while idle) when it jumps far above its own recent level and above the rest of the
+/// music, when it passes an absolute cap, or by the gain of tl_kernel_set_guard_gain (the tonal
+/// detector on the main thread). It sees TL's limiter look-ahead ahead, so the attack lands in
+/// time. Never boosts. On the stereo pair only, never on a multichannel speaker layout.
+typedef struct {
+    int32_t enabled;
+    float spike_ratio;      // band power over its ~2 s average that is a spike, > 1 (12 dB: 15.85)
+    float cap;              // band mean square that is never exceeded (sine: amplitude^2 / 2), 0 = none
+    float floor;            // band mean square below which nothing counts as a spike
+    float min_gain;         // deepest cut, linear (18 dB: 0.126)
+} tl_treble_guard;
+
 typedef struct {
     tl_biquad stages[TL_MAX_STAGES];
     float preamp;           // linear gain applied before the EQ stages
@@ -124,6 +137,9 @@ typedef struct {
     tl_simulation simulation;
     /// After the EQ and Listen As, on every speaker of a multichannel layout.
     tl_loudness loudness;
+    tl_treble_guard treble_guard;
+    /// Accumulates the A-weighted energy of what reaches the device (tl_meters.level_*).
+    int32_t level_meter;
 } tl_params;
 
 typedef struct {
@@ -163,6 +179,16 @@ typedef struct {
     uint32_t clipped_samples;
     uint64_t io_cycles;
     float source_peak[TL_MAX_SOURCES];
+    /// While tl_params.level_meter: running totals of the A-weighted energy (sum of squares) of
+    /// the output's left and right channels and the samples they cover. Never reset: take the
+    /// difference of two readings.
+    double level_energy_l, level_energy_r;
+    uint64_t level_samples;
+    /// Treble guard: its deepest cut since the last read (dB, positive), and running counts
+    /// of the spikes and cap overs it caught.
+    float guard_reduction_db;
+    uint32_t guard_spikes;
+    uint32_t guard_caps;
 } tl_meters;
 
 typedef struct tl_kernel tl_kernel;
@@ -182,6 +208,9 @@ void tl_kernel_set_params(tl_kernel *kernel, const tl_params *params);
 
 /// Target gain of one source. The IO thread ramps towards it over one buffer.
 void tl_kernel_set_source_gain(tl_kernel *kernel, int32_t source, float gain);
+
+/// Treble guard: the band gain the tonal detector wants (1: none, else 0 ... 1). Lock-free.
+void tl_kernel_set_guard_gain(tl_kernel *kernel, float gain);
 
 /// Peak/RMS are "max since last read"; reading resets them.
 void tl_kernel_read_meters(tl_kernel *kernel, tl_meters *out);

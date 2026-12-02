@@ -186,6 +186,33 @@ struct tl_kernel {
     double mc_ld_zn[TL_MAX_CHANNELS][TL_LOUDNESS_STAGES][2];
     float ld_tmp[TL_MAX_FRAMES];
 
+    // Treble guard: the split ([stage][b0, b1, b2, a1, a2]: LP 2 kHz, HP 2 kHz, LP 12 kHz,
+    // HP 12 kHz, AP 12 kHz, each Butterworth; a Linkwitz-Riley filter is one played twice) and
+    // its state per channel (lp2 x2, hp2 x2, lp12 x2, hp12 x2, ap12), the detector's filters on
+    // the mono sum (the band: HP 2 kHz, LP 12 kHz; the rest: LP 1 kHz twice, so a treble burst
+    // does not leak into it), its envelopes and the band's gain.
+    double tg_c[5][5];
+    double tg_c_rest[5];
+    int32_t tg_upper;              // whether the 12 kHz split fits below Nyquist
+    double tg_z[2][9][2];
+    double tg_dz[4][2];
+    double tg_band_fast, tg_band_slow, tg_low_fast, tg_low_slow;
+    double tg_fast, tg_slow;       // one-pole coefficients, ~10 ms and ~2 s
+    float tg_gain;
+    float tg_att, tg_rel;
+    float tg_mix;                  // 0 = bypassed ... 1 = split playing, ramps over 20 ms
+    float tg_mix_step;
+    int32_t tg_spiking, tg_capping;
+    _Atomic uint32_t tg_tonal;     // float bits, from tl_kernel_set_guard_gain
+
+    // Level meter: A-weighting (three sections) per channel, and its running totals.
+    double aw_c[3][5];
+    double aw_z[2][3][2];
+    double lv_e_l, lv_e_r;
+    uint64_t lv_n;
+    _Atomic uint64_t m_lv_l, m_lv_r, m_lv_n;
+    _Atomic uint32_t m_tg, m_tg_spikes, m_tg_caps;
+
     // Multichannel speakers. Their settings have a triple buffer of their own, like the
     // parameters. The front pair runs through buf_l / buf_r, the other channels through mc_buf.
     tl_speakers spk_slots[3];
@@ -268,6 +295,8 @@ void tl_params_init(tl_params *p) {
         p->loudness.stages[i].b0 = 1.0;
     }
     p->loudness.gain = 1.0f;
+    p->treble_guard.spike_ratio = 1e9f;
+    p->treble_guard.min_gain = 1.0f;
     p->preamp = 1.0f;
     p->output_gain = 1.0f;
     p->width = 1.0f;
@@ -645,6 +674,7 @@ tl_kernel *tl_kernel_create(void) {
     atomic_store(&k->middle, 1);
     k->back = 2;
     for (int i = 0; i < 3; i++) tl_speakers_init(&k->spk_slots[i]);
+    atomic_store(&k->tg_tonal, f2u(1.0f));
     k->spk_front = 0;
     atomic_store(&k->spk_middle, 1);
     k->spk_back = 2;
@@ -704,6 +734,53 @@ static void configure_linear_phase(tl_kernel *k, double sample_rate) {
     k->lin_fade_step = (float)(1.0 / (0.030 * sample_rate));
 }
 
+// MARK: - Treble guard and level meter design (non-realtime)
+
+enum { TL_RBJ_LP, TL_RBJ_HP, TL_RBJ_AP };
+
+static void rbj(double c[5], int type, double f, double q, double fs) {
+    const double w0 = 2.0 * M_PI * f / fs, cw = cos(w0), alpha = sin(w0) / (2.0 * q);
+    double b0, b1, b2, a0 = 1.0 + alpha, a1 = -2.0 * cw, a2 = 1.0 - alpha;
+    switch (type) {
+    case TL_RBJ_LP: b0 = (1.0 - cw) / 2.0; b1 = 1.0 - cw; b2 = b0; break;
+    case TL_RBJ_HP: b0 = (1.0 + cw) / 2.0; b1 = -(1.0 + cw); b2 = b0; break;
+    default: b0 = 1.0 - alpha; b1 = -2.0 * cw; b2 = 1.0 + alpha; break;
+    }
+    c[0] = b0 / a0; c[1] = b1 / a0; c[2] = b2 / a0; c[3] = a1 / a0; c[4] = a2 / a0;
+}
+
+// |H(e^jw)| of one section.
+static double section_magnitude(const double c[5], double f, double fs) {
+    const double w = 2.0 * M_PI * f / fs;
+    const double nr = c[0] + c[1] * cos(w) + c[2] * cos(2 * w), ni = -(c[1] * sin(w) + c[2] * sin(2 * w));
+    const double dr = 1.0 + c[3] * cos(w) + c[4] * cos(2 * w), di = -(c[3] * sin(w) + c[4] * sin(2 * w));
+    return sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+// One section from two first-order factors (s + wa)(s + wb) in the denominator and s^2
+// (zeros = 1) or 1 (zeros = 0) on top, by the bilinear transform.
+static void bilinear_pair(double c[5], double wa, double wb, int zeros, double fs) {
+    const double K = 2.0 * fs;
+    // (K + w) + (w - K) z^-1 per factor
+    const double p0 = K + wa, p1 = wa - K, q0 = K + wb, q1 = wb - K;
+    const double a0 = p0 * q0, a1 = p0 * q1 + p1 * q0, a2 = p1 * q1;
+    double b0, b1, b2;
+    if (zeros) { b0 = K * K; b1 = -2.0 * K * K; b2 = K * K; }   // K^2 (1 - z^-1)^2
+    else { b0 = 1.0; b1 = 2.0; b2 = 1.0; }                     // (1 + z^-1)^2
+    c[0] = b0 / a0; c[1] = b1 / a0; c[2] = b2 / a0; c[3] = a1 / a0; c[4] = a2 / a0;
+}
+
+// A-weighting of IEC 61672-1 (poles at 20.6, 107.7, 737.9 and 12194 Hz) as three sections,
+// 0 dB at 1 kHz. The bilinear transform is close to the analog curve up to about 10 kHz.
+static void design_a_weighting(double c[3][5], double fs) {
+    const double w1 = 2 * M_PI * 20.598997, w2 = 2 * M_PI * 107.65265, w3 = 2 * M_PI * 737.86223, w4 = 2 * M_PI * 12194.217;
+    bilinear_pair(c[0], w1, w1, 1, fs);
+    bilinear_pair(c[1], w2, w3, 1, fs);
+    bilinear_pair(c[2], w4, w4, 0, fs);
+    const double g = section_magnitude(c[0], 1000, fs) * section_magnitude(c[1], 1000, fs) * section_magnitude(c[2], 1000, fs);
+    for (int j = 0; j < 3; j++) c[0][j] /= g;
+}
+
 // What a loudness block asks for: its coefficients and gain, or neutral while it is disabled.
 static void loudness_target(const tl_loudness *ld, double c[TL_LOUDNESS_STAGES][5], float *gain) {
     for (int s = 0; s < TL_LOUDNESS_STAGES; s++) {
@@ -752,6 +829,33 @@ void tl_kernel_configure(tl_kernel *k, double sample_rate, const tl_layout *layo
     k->sim_on = p->simulation.enabled ? 1 : 0;
     loudness_jump(k, &p->loudness);
     k->ld_step = (float)(1.0 / (TL_LOUDNESS_RAMP * sample_rate));
+
+    // Treble guard: 2 and 12 kHz splits (the upper one only where it fits), ~1 ms attack,
+    // 300 ms release, envelopes over ~10 ms and ~2 s.
+    {
+        const double q = M_SQRT1_2;
+        const double upper = 12000.0;
+        k->tg_upper = upper < 0.45 * sample_rate ? 1 : 0;
+        rbj(k->tg_c[0], TL_RBJ_LP, 2000.0, q, sample_rate);
+        rbj(k->tg_c[1], TL_RBJ_HP, 2000.0, q, sample_rate);
+        rbj(k->tg_c[2], TL_RBJ_LP, k->tg_upper ? upper : 0.45 * sample_rate, q, sample_rate);
+        rbj(k->tg_c[3], TL_RBJ_HP, k->tg_upper ? upper : 0.45 * sample_rate, q, sample_rate);
+        rbj(k->tg_c[4], TL_RBJ_AP, k->tg_upper ? upper : 0.45 * sample_rate, q, sample_rate);
+        rbj(k->tg_c_rest, TL_RBJ_LP, 1000.0, q, sample_rate);
+        memset(k->tg_z, 0, sizeof(k->tg_z));
+        memset(k->tg_dz, 0, sizeof(k->tg_dz));
+        k->tg_band_fast = k->tg_band_slow = k->tg_low_fast = k->tg_low_slow = 0.0;
+        k->tg_fast = 1.0 - exp(-1.0 / (0.010 * sample_rate));
+        k->tg_slow = 1.0 - exp(-1.0 / (2.0 * sample_rate));
+        k->tg_gain = 1.0f;
+        k->tg_att = (float)(1.0 - exp(-1.0 / (0.001 * sample_rate)));
+        k->tg_rel = (float)(1.0 - exp(-1.0 / (0.300 * sample_rate)));
+        k->tg_mix = p->treble_guard.enabled ? 1.0f : 0.0f;
+        k->tg_mix_step = (float)(1.0 / (0.020 * sample_rate));
+        k->tg_spiking = k->tg_capping = 0;
+        design_a_weighting(k->aw_c, sample_rate);
+        memset(k->aw_z, 0, sizeof(k->aw_z));
+    }
     for (int i = 0; i < TL_MAX_SOURCES; i++) {
         k->source_gain_current[i] = atomic_load(&k->source_gain_target[i]);
     }
@@ -823,6 +927,11 @@ void tl_kernel_configure(tl_kernel *k, double sample_rate, const tl_layout *layo
 
 // MARK: - Main-thread API
 
+void tl_kernel_set_guard_gain(tl_kernel *k, float gain) {
+    if (!(gain >= 0.0f && gain <= 1.0f)) gain = 1.0f;
+    atomic_store_explicit(&k->tg_tonal, f2u(gain), memory_order_relaxed);
+}
+
 void tl_kernel_set_ir_set(tl_kernel *k, tl_ir_set *set) {
     conv_hand_over(&k->vs, set);
 }
@@ -853,6 +962,11 @@ static void sanitize_params(tl_params *p) {
     sanitize_stages(p->loudness.stages, TL_LOUDNESS_STAGES);
     // The compensation brings its own headroom and never boosts the level by itself.
     if (!(p->loudness.gain >= 0.0f && p->loudness.gain <= 1.0f)) p->loudness.gain = 1.0f;
+    tl_treble_guard *g = &p->treble_guard;
+    if (!(g->spike_ratio >= 1.0f && isfinite(g->spike_ratio))) g->spike_ratio = 1e9f;
+    if (!(g->cap >= 0.0f && isfinite(g->cap))) g->cap = 0.0f;
+    if (!(g->floor >= 0.0f && isfinite(g->floor))) g->floor = 0.0f;
+    if (!(g->min_gain > 0.0f && g->min_gain <= 1.0f)) g->min_gain = 1.0f;
     if (!isfinite(p->preamp)) p->preamp = 0.0f;
     if (!isfinite(p->output_gain)) p->output_gain = 0.0f;
     if (!isfinite(p->balance)) p->balance = 0.0f;
@@ -909,6 +1023,14 @@ void tl_kernel_read_meters(tl_kernel *k, tl_meters *out) {
     for (int i = 0; i < TL_MAX_SOURCES; i++) {
         out->source_peak[i] = take_float(&k->m_source_peak[i]);
     }
+    uint64_t bits = atomic_load_explicit(&k->m_lv_l, memory_order_relaxed);
+    memcpy(&out->level_energy_l, &bits, 8);
+    bits = atomic_load_explicit(&k->m_lv_r, memory_order_relaxed);
+    memcpy(&out->level_energy_r, &bits, 8);
+    out->level_samples = atomic_load_explicit(&k->m_lv_n, memory_order_relaxed);
+    out->guard_reduction_db = take_float(&k->m_tg);
+    out->guard_spikes = atomic_load_explicit(&k->m_tg_spikes, memory_order_relaxed);
+    out->guard_caps = atomic_load_explicit(&k->m_tg_caps, memory_order_relaxed);
 }
 
 uint64_t tl_kernel_copy_analyzer(tl_kernel *k, int32_t which, float *dst, uint32_t count) {
@@ -1019,6 +1141,64 @@ static void run_simulation(tl_kernel *k, const tl_simulation *sim, float *l, flo
     apply_gain_ramp(l, r, frames, &k->sim_gain_current, sim->gain);
     run_stages(sim->stages, TL_MAX_SIM_STAGES, k->sim_z, k->sim_was_active, l, r, frames);
     apply_width(l, r, frames, &k->sim_width_current, sim->width);
+}
+
+// MARK: - Treble guard and level meter (IO thread)
+
+static inline double tick(const double c[5], double z[2], double x) {
+    const double y = c[0] * x + z[0];
+    z[0] = c[1] * x - c[3] * y + z[1];
+    z[1] = c[2] * x - c[4] * y;
+    return y;
+}
+
+// Follows the mono sum's band (2 ... 12 kHz) and the rest below it, and moves the band's gain
+// towards what the spike test, the cap and the tonal detector allow.
+static inline void guard_detect(tl_kernel *k, const tl_treble_guard *g, float tonal, float x) {
+    const double band = tick(k->tg_c[2], k->tg_dz[1], tick(k->tg_c[1], k->tg_dz[0], x));
+    const double low = tick(k->tg_c_rest, k->tg_dz[3], tick(k->tg_c_rest, k->tg_dz[2], x));
+    const double b2 = band * band, l2 = low * low;
+    k->tg_band_fast += (b2 - k->tg_band_fast) * k->tg_fast;
+    k->tg_low_fast += (l2 - k->tg_low_fast) * k->tg_fast;
+    // While a spike plays, its own average learns four times slower, so it is not soon "normal".
+    const double slow = k->tg_spiking ? 0.25 * k->tg_slow : k->tg_slow;
+    k->tg_band_slow += (b2 - k->tg_band_slow) * slow;
+    k->tg_low_slow += (l2 - k->tg_low_slow) * slow;
+
+    const double fast = k->tg_band_fast, avg = k->tg_band_slow + 1e-12;
+    float target = tonal;
+    // A spike: the band far above its own recent level and above the floor, its balance against
+    // the rest of the music jumped as far (loud music lifts both), and it carries at least a
+    // quarter of the power below it (a piano attack's overtones stay far below its fundamental).
+    const int spike = fast > g->floor && fast > avg * g->spike_ratio
+        && fast > 0.25 * k->tg_low_fast
+        && fast * (k->tg_low_slow + 1e-12) > avg * (k->tg_low_fast + 1e-12) * g->spike_ratio;
+    if (spike) {
+        const float back = (float)sqrt(avg / fast);   // back to its usual level
+        if (back < target) target = back;
+        if (!k->tg_spiking) atomic_fetch_add_explicit(&k->m_tg_spikes, 1, memory_order_relaxed);
+    }
+    k->tg_spiking = spike;
+    const int over = g->cap > 0.0f && fast > g->cap;
+    if (over) {
+        const float c = (float)sqrt(g->cap / fast);
+        if (c < target) target = c;
+        if (!k->tg_capping) atomic_fetch_add_explicit(&k->m_tg_caps, 1, memory_order_relaxed);
+    }
+    k->tg_capping = over;
+    if (target < g->min_gain) target = g->min_gain;
+    k->tg_gain += (target - k->tg_gain) * (target < k->tg_gain ? k->tg_att : k->tg_rel);
+}
+
+// The split of one delayed sample of channel `ch`, with the band at the guard's gain.
+static inline float guard_apply(tl_kernel *k, int ch, float x) {
+    double (*z)[2] = k->tg_z[ch];
+    const double low = tick(k->tg_c[0], z[1], tick(k->tg_c[0], z[0], x));
+    const double high = tick(k->tg_c[1], z[3], tick(k->tg_c[1], z[2], x));
+    if (!k->tg_upper) return (float)(low + k->tg_gain * high);
+    const double band = tick(k->tg_c[2], z[5], tick(k->tg_c[2], z[4], high));
+    const double top = tick(k->tg_c[3], z[7], tick(k->tg_c[3], z[6], high));
+    return (float)(tick(k->tg_c[4], z[8], low) + k->tg_gain * band + top);
 }
 
 // MARK: - Loudness compensation (IO thread)
@@ -1726,6 +1906,13 @@ static void process_pair(tl_kernel *k, const tl_params *p, const tl_speakers *sp
         float held = k->lim_held, gain = k->lim_gain, min_gain = 1.0f;
         uint32_t hold = k->lim_hold, lp = k->lim_pos;
         const float att = k->lim_attack, rel = k->lim_release;
+        // 8b. The treble guard detects on what enters the look-ahead and splits what leaves it,
+        //     so its attack lands in time. Switching it on or off fades over 20 ms.
+        const tl_treble_guard *tg = &p->treble_guard;
+        const int guard = tg->enabled || k->tg_mix > 0.0f;
+        const float tg_target = tg->enabled ? 1.0f : 0.0f;
+        const float tonal = u2f(atomic_load_explicit(&k->tg_tonal, memory_order_relaxed));
+        float tg_min = 1.0f;
         for (uint32_t i = 0; i < frames; i++) {
             const float in_l = l[i], in_r = r[i];
             float target = 1.0f;
@@ -1737,16 +1924,69 @@ static void process_pair(tl_kernel *k, const tl_params *p, const tl_speakers *sp
             else if (hold > 0) { hold--; }
             else { held = target; }
             gain = held < gain ? held + (gain - held) * att : held + (gain - held) * rel;
-            const float dl = k->lim_ring_l[lp], dr = k->lim_ring_r[lp];
+            float dl = k->lim_ring_l[lp], dr = k->lim_ring_r[lp];
             k->lim_ring_l[lp] = in_l;
             k->lim_ring_r[lp] = in_r;
             lp = (lp + 1 >= n) ? 0 : lp + 1;
+            if (guard) {
+                guard_detect(k, tg, tg->enabled ? tonal : 1.0f, 0.5f * (in_l + in_r));
+                const float gl = guard_apply(k, 0, dl), gr = guard_apply(k, 1, dr);
+                const float m = k->tg_mix;
+                dl += (gl - dl) * m;
+                dr += (gr - dr) * m;
+                if (m != tg_target) {
+                    k->tg_mix = tg_target > m ? fminf(m + k->tg_mix_step, 1.0f) : fmaxf(m - k->tg_mix_step, 0.0f);
+                }
+                if (k->tg_gain < tg_min) tg_min = k->tg_gain;
+            }
             l[i] = guard_sample(dl * gain, ceiling);
             r[i] = guard_sample(dr * gain, ceiling);
             if (gain < min_gain) min_gain = gain;
         }
         k->lim_held = held; k->lim_gain = gain; k->lim_hold = hold; k->lim_pos = lp;
         if (min_gain < 1.0f) atomic_max_float(&k->m_gr, -20.0f * log10f(fmaxf(min_gain, 1e-6f)));
+        if (guard) {
+            if (tg_min < 1.0f) atomic_max_float(&k->m_tg, -20.0f * log10f(fmaxf(tg_min, 1e-6f)));
+            if (k->tg_mix == 0.0f) {
+                // Off and faded out: start clean next time.
+                memset(k->tg_z, 0, sizeof(k->tg_z));
+                memset(k->tg_dz, 0, sizeof(k->tg_dz));
+                k->tg_band_fast = k->tg_band_slow = k->tg_low_fast = k->tg_low_slow = 0.0;
+                k->tg_gain = 1.0f;
+                k->tg_spiking = k->tg_capping = 0;
+            } else if (!isfinite(k->tg_band_fast) || !isfinite(k->tg_band_slow) || !isfinite(k->tg_low_fast) || !isfinite(k->tg_low_slow)) {
+                memset(k->tg_z, 0, sizeof(k->tg_z));
+                memset(k->tg_dz, 0, sizeof(k->tg_dz));
+                k->tg_band_fast = k->tg_band_slow = k->tg_low_fast = k->tg_low_slow = 0.0;
+            }
+        }
+    }
+
+    // 8c. Level meter: the A-weighted energy of what reaches the device (the front pair).
+    if (p->level_meter) {
+        double el = 0.0, er = 0.0;
+        for (int ch = 0; ch < 2; ch++) {
+            const float *x = ch == 0 ? l : r;
+            double (*z)[2] = k->aw_z[ch];
+            double e = 0.0;
+            for (uint32_t i = 0; i < frames; i++) {
+                const double y = tick(k->aw_c[2], z[2], tick(k->aw_c[1], z[1], tick(k->aw_c[0], z[0], x[i])));
+                e += y * y;
+            }
+            for (int s = 0; s < 3; s++) {
+                if (!isfinite(z[s][0]) || !isfinite(z[s][1])) { z[s][0] = z[s][1] = 0.0; e = 0.0; }
+            }
+            if (ch == 0) el = e; else er = e;
+        }
+        k->lv_e_l += el;
+        k->lv_e_r += er;
+        k->lv_n += frames;
+        uint64_t bits;
+        memcpy(&bits, &k->lv_e_l, 8);
+        atomic_store_explicit(&k->m_lv_l, bits, memory_order_relaxed);
+        memcpy(&bits, &k->lv_e_r, 8);
+        atomic_store_explicit(&k->m_lv_r, bits, memory_order_relaxed);
+        atomic_store_explicit(&k->m_lv_n, k->lv_n, memory_order_relaxed);
     }
 
     // 9. Meters + post analyzer (the front pair on a multichannel layout)
