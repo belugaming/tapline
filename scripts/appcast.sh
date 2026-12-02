@@ -39,6 +39,8 @@ cat <<XML
       <sparkle:version>$build</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>$minimum</sparkle:minimumSystemVersion>
+      <!-- Apple Silicon only since 0.8.0: Intel Macs are not offered this update. -->
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description sparkle:format="markdown"><![CDATA[$notes]]></description>
       <enclosure url="$url" type="application/x-apple-diskimage" $attributes />
     </item>
