@@ -339,6 +339,9 @@ public struct StereoSweepPlan: Sendable {
         public var snrLeftDB: Double
         public var snrRightDB: Double
         public var peakDB: Double
+        /// Each speaker's impulse response around its direct sound, for the decay and reflection analyses.
+        public var leftImpulse: RoomImpulse?
+        public var rightImpulse: RoomImpulse?
     }
 
     /// Analyses a mono microphone recording at `inputRate` that started before playback.
@@ -364,6 +367,8 @@ public struct StereoSweepPlan: Sendable {
             return RoomResponse.frequencyResponse(impulse: Array(ir[lo..<hi]), sampleRate: fs, windowSeconds: windowSeconds)
         }
         guard let left = response(around: leftPeak), let right = response(around: rightPeak) else { return nil }
+        let leftImpulse = RoomImpulse.segment(of: ir, sampleRate: fs, zero: leftExpected, peak: leftPeak)
+        let rightImpulse = RoomImpulse.segment(of: ir, sampleRate: fs, zero: rightExpected - latency, peak: rightPeak)
 
         // Chirps: arrival times with sub-sample precision.
         var arrival: Double?
@@ -402,7 +407,8 @@ public struct StereoSweepPlan: Sendable {
         let peak = Double(recording.map(abs).max() ?? 0)
 
         return Analysis(left: left, right: right, arrivalDifference: arrival, oppositePolarity: polarity,
-                        snrLeftDB: snrL, snrRightDB: snrR, peakDB: 20 * log10(max(peak, 1e-9)))
+                        snrLeftDB: snrL, snrRightDB: snrR, peakDB: 20 * log10(max(peak, 1e-9)),
+                        leftImpulse: leftImpulse, rightImpulse: rightImpulse)
     }
 
     static func peakIndex(_ x: [Float], in range: Range<Int>) -> Int? {
