@@ -9,6 +9,8 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Added
 - **Loudness compensation** (Effects): at low volume the ear hears less bass and a little less treble. Tapline now adds them back as you turn down, following the ISO 226:2023 equal-loudness contours, with up to +12 dB of bass and a gentle treble lift. Set **Reference** once to how loud the output plays at full volume (80 phon is a loud, studio-like level); the compensation is neutral there and grows as you turn the volume down. Tapline follows the output's volume in macOS; for a DAC whose volume is on its own knob (an RME ADI-2, for example), macOS cannot see the level, so set the **Listening level** by hand instead. Tapline switches to the manual level by itself when the output has no volume control. Volume changes glide in smoothly, and the compensation takes off as much level as it adds bass, on top of what the preamp already leaves, so it never clips. It is saved per device.
 - **Hearing protection** (Effects): an estimate of how loud your headphones play, in dB(A), from the digital level and a calibration you set once per output. Enter the headphones' sensitivity and the output's voltage, or play a 1 kHz tone and type in what a phone's SPL meter shows (rough, ±5 dB). Tapline counts the day's noise dose against 85 dB(A) for 8 hours, the WHO/NIOSH guideline, in the card and the menu bar panel. The dose resets at midnight. With a calibration, a **level ceiling** (100 dB SPL by default) has the limiter catch sudden loud sound within milliseconds. An optional guard slowly turns the volume down while the average over a minute stays too loud. Without a calibration Tapline says so and protects nothing it cannot estimate. With a volume knob on the device, the estimate only holds at the knob position you calibrated with. This is an estimate, not a measurement and not a medical device.
@@ -175,7 +177,8 @@ First public beta.
 ### Fixed
 - Sustained notes no longer wobble on Bluetooth outputs such as AirPods.
 
-[Unreleased]: https://github.com/belugaming/tapline/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/belugaming/tapline/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/belugaming/tapline/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/belugaming/tapline/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/belugaming/tapline/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/belugaming/tapline/compare/v0.6.0...v0.6.1
