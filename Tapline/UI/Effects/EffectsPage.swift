@@ -62,6 +62,8 @@ struct EffectsPage: View {
                     }
 
                     virtualSpeakersCard(fx)
+
+                    loudnessCard(fx)
                 }
 
                 HStack {
@@ -118,6 +120,55 @@ struct EffectsPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func loudnessCard(_ fx: EffectsSettings) -> some View {
+        let follows = model.loudnessFollowsVolume
+        let needsManual = fx.loudnessLevelSource == .manual || !follows
+        let reference = fx.loudnessReferencePhon.clamped(to: EffectsSettings.loudnessReferenceRange)
+        let listening = fx.loudnessListeningPhon(outputVolumeDB: model.outputVolumeDB)
+        let current = LoudnessCompensation(listeningPhon: listening, referencePhon: reference)
+        return Card(title: "Loudness Compensation", subtitle: "At low volume the ear hears less bass and a little less treble. This adds them back as you turn down, following the ISO 226 equal-loudness contours.", systemImage: "ear") {
+            Toggle("Enabled", isOn: binding(\.loudnessEnabled, fx.loudnessEnabled))
+                .toggleStyle(.switch)
+            LabeledSlider(title: "Reference", value: binding(\.loudnessReferencePhon, reference), range: EffectsSettings.loudnessReferenceRange, format: { Self.phon($0) })
+            Text("How loud this output plays at full volume: your loudest listening level, where the sound needs no compensation. 80 phon is a loud level, as in a mixing studio.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Picker("Listening level", selection: binding(\.loudnessLevelSource, fx.loudnessLevelSource)) {
+                Text("From the output volume").tag(LoudnessLevelSource.automatic)
+                Text("Set by hand").tag(LoudnessLevelSource.manual)
+            }
+            .pickerStyle(.segmented)
+            if fx.loudnessLevelSource == .automatic, let db = model.outputVolumeDB {
+                Text("Output volume \(Format.gain(db)): listening at about \(Self.phon(listening)).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if fx.loudnessLevelSource == .automatic {
+                Label("macOS has no volume control for \(model.currentOutput?.name ?? String(localized: "this device")): its level is set on the device itself, e.g. a DAC's volume knob. Set the listening level by hand below.", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if needsManual {
+                LabeledSlider(title: "Listening", value: binding(\.loudnessManualPhon, min(fx.loudnessManualPhon, reference)), range: EqualLoudness.phonRange.lowerBound...reference, format: { Self.phon($0) })
+            }
+            HStack(spacing: 12) {
+                Text("Bass \(Format.gain(current.lowGainDB))")
+                Text("Treble \(Format.gain(current.highGainDB))")
+                if fx.loudnessEnabled, model.loudnessHeadroomDB < -0.05 {
+                    Text("Headroom \(Format.gain(model.loudnessHeadroomDB))")
+                        .help("Taken off the whole signal so the added bass cannot clip; the limiter catches the rest.")
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(fx.loudnessEnabled ? .primary : .secondary)
+        }
+    }
+
+    private static func phon(_ value: Double) -> String {
+        String(format: String(localized: "%.0f phon"), value)
     }
 
     /// A multichannel output: which effects reach which speakers, and the speaker corrections.

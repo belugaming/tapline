@@ -697,6 +697,21 @@
 "Check for updates automatically" = "自动检查更新";
 "Check Now" = "立即检查";
 "Tapline looks for a new version once a day and asks before installing it. Your settings, presets and audio permission are kept." = "Tapline 每天检查一次新版本，安装前会先询问你。你的设置、预设和音频权限都会保留。";
+"Loudness Compensation" = "响度补偿";
+"At low volume the ear hears less bass and a little less treble. This adds them back as you turn down, following the ISO 226 equal-loudness contours." = "音量小的时候，耳朵听到的低音会变少，高音也会少一点。音量调低时，它按 ISO 226 等响曲线把它们补回来。";
+"Reference" = "参考响度";
+"How loud this output plays at full volume: your loudest listening level, where the sound needs no compensation. 80 phon is a loud level, as in a mixing studio." = "这个输出在最大音量时有多响：也就是你听得最响的音量，在这个响度下声音不需要补偿。80 方是比较响的音量，类似混音棚里的监听音量。";
+"Listening level" = "聆听响度";
+"From the output volume" = "跟随输出音量";
+"Set by hand" = "手动设置";
+"Output volume %@: listening at about %@." = "输出音量 %1$@：现在大约在 %2$@ 下聆听。";
+"macOS has no volume control for %@: its level is set on the device itself, e.g. a DAC's volume knob. Set the listening level by hand below." = "macOS 无法控制 %@ 的音量：它的音量在设备本身上调，比如解码器的音量旋钮。请在下面手动设置聆听响度。";
+"Listening" = "聆听响度";
+"Bass %@" = "低音 %@";
+"Treble %@" = "高音 %@";
+"Headroom %@" = "余量 %@";
+"Taken off the whole signal so the added bass cannot clip; the limiter catches the rest." = "整体信号会降低这么多，补上的低音就不会削波；剩下的交给限幅器。";
+"%.0f phon" = "%.0f 方";
 
 /* Presets folder (iCloud Drive, Dropbox…) */
 "Presets Folder" = "预设文件夹";

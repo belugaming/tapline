@@ -112,6 +112,9 @@ final class AudioDeviceCenter {
     private(set) var outputRevision = 0
     private(set) var outputVolume: Float = 0
     private(set) var outputMuted = false
+    /// The default output's own volume in dB (0 at full volume) when it has a volume control in
+    /// macOS; nil for outputs whose level is set on the device itself (a DAC's knob).
+    private(set) var outputVolumeDB: Double?
 
     var outputDevices: [AudioDevice] { devices.filter { $0.isOutput && $0.canBeDefaultOutput } }
     var inputDevices: [AudioDevice] { devices.filter { $0.isInput && $0.canBeDefaultInput } }
@@ -120,6 +123,8 @@ final class AudioDeviceCenter {
 
     /// Called after the device list, a default device or the default output's format changed.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
+    /// Called when the default output's volume in dB changes.
+    @ObservationIgnored var onVolumeChange: (@MainActor () -> Void)?
 
     @ObservationIgnored private var systemListener: PropertyListener?
     @ObservationIgnored private var outputListener: PropertyListener?
@@ -172,6 +177,7 @@ final class AudioDeviceCenter {
             systemOutputID = 9105
         }
         outputVolume = 0.55
+        outputVolumeDB = -18
         outputMuted = false
     }
 
@@ -207,7 +213,9 @@ final class AudioDeviceCenter {
         volumeListener = PropertyListener(objectID: defaultOutputID, addresses: [
             CA.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput),
             CA.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput),
-        ]) { [weak self] in
+        ] + volumeElements(defaultOutputID).map {
+            CA.address(kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, $0)
+        }) { [weak self] in
             self?.readVolume()
         }
     }
@@ -216,6 +224,26 @@ final class AudioDeviceCenter {
         guard !demoMode else { return }
         outputVolume = CA.read(defaultOutputID, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput, default: Float(0))
         outputMuted = CA.read(defaultOutputID, kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput, default: UInt32(0)) != 0
+        let elements = volumeElements(defaultOutputID)
+        let levels = elements.map { Double(CA.read(defaultOutputID, kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, $0, default: Float32.nan)) }
+            .filter(\.isFinite)
+        let db: Double? = levels.isEmpty ? nil : levels.reduce(0, +) / Double(levels.count)
+        if db != outputVolumeDB {
+            outputVolumeDB = db
+            onVolumeChange?()
+        }
+    }
+
+    /// The elements carrying the output's volume in dB: the main element, else the channels of
+    /// its stereo pair (many devices have only per-channel volume controls).
+    private func volumeElements(_ id: AudioObjectID) -> [AudioObjectPropertyElement] {
+        guard id != 0 else { return [] }
+        if CA.has(id, kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain) {
+            return [kAudioObjectPropertyElementMain]
+        }
+        var pair = CA.readArray(id, kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput, of: UInt32.self)
+        if pair.isEmpty { pair = [1, 2] }
+        return pair.filter { CA.has(id, kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, $0) }
     }
 
     func setDefaultOutput(_ device: AudioDevice) {

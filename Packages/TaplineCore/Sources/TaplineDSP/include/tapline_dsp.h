@@ -85,6 +85,20 @@ typedef struct {
     int32_t enabled;
 } tl_simulation;
 
+/// Loudness compensation: a low and a high shelf whose gains follow the equal-loudness contours
+/// at the listening level, and the headroom they need. Designed on the main thread; the kernel
+/// crossfades from the old block to a new one over TL_LOUDNESS_RAMP seconds (a block that
+/// arrives meanwhile waits for the fade's end), so a volume change never clicks. Disabled, it
+/// fades to neutral, then costs nothing.
+#define TL_LOUDNESS_STAGES 2
+#define TL_LOUDNESS_RAMP 0.05
+
+typedef struct {
+    tl_biquad stages[TL_LOUDNESS_STAGES];  // low shelf, high shelf; `channels` is ignored
+    float gain;             // linear headroom before the shelves, 0 ... 1: it never boosts
+    int32_t enabled;
+} tl_loudness;
+
 typedef struct {
     tl_biquad stages[TL_MAX_STAGES];
     float preamp;           // linear gain applied before the EQ stages
@@ -108,6 +122,8 @@ typedef struct {
     int32_t linear_phase;
     /// Filled in while a device is chosen, also when it is switched off, so that switching fades.
     tl_simulation simulation;
+    /// After the EQ and Listen As, on every speaker of a multichannel layout.
+    tl_loudness loudness;
 } tl_params;
 
 typedef struct {
@@ -174,7 +190,7 @@ void tl_kernel_read_meters(tl_kernel *kernel, tl_meters *out);
 /// Returns the total number of samples written so far.
 uint64_t tl_kernel_copy_analyzer(tl_kernel *kernel, int32_t which, float *dst, uint32_t count);
 
-/// Neutral parameter block: EQ and simulation stages inactive, unity gains, no effects.
+/// Neutral parameter block: EQ, simulation and loudness stages inactive, unity gains, no effects.
 void tl_params_init(tl_params *params);
 
 /// Neutral speakers: no corrections, unity gains, no delays, the EQ on every speaker.

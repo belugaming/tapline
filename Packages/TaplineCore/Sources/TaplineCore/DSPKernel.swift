@@ -206,9 +206,10 @@ public final class DSPKernel: @unchecked Sendable {
     }
 
     public func setSettings(_ settings: DSPSettings, sampleRate: Double, levelMatchedBypass: Bool = true,
-                            simulation: DeviceSimulation? = nil, simulating: Bool = false) {
+                            simulation: DeviceSimulation? = nil, simulating: Bool = false,
+                            loudness: LoudnessCompensation? = nil) {
         var p = settings.kernelParams(sampleRate: sampleRate, levelMatchedBypass: levelMatchedBypass,
-                                      simulation: simulation, simulating: simulating)
+                                      simulation: simulation, simulating: simulating, loudness: loudness)
         tl_kernel_set_params(pointer, &p)
     }
 
