@@ -320,7 +320,7 @@ struct RoomPage: View {
             .font(.callout)
             Group {
                 if hardware == .adi2 {
-                    Text("Fits the ADI-2's own parametric EQ: five bands per channel (bands 4 and 5 from 200 Hz), 0.5 dB steps. The DAC then corrects every source, not only this Mac.")
+                    Text("Fits the ADI-2's own EQ: five bands per channel (bands 4 and 5 from 200 Hz) plus its Bass shelf for broad bass, 0.5 dB steps. The DAC then corrects every source, not only this Mac.")
                 } else {
                     Text("Tapline corrects what this Mac plays, on the current output.")
                 }
@@ -391,7 +391,7 @@ struct RoomPage: View {
                 GridRow {
                     Text("Filters")
                     if hardware == .adi2 {
-                        Text("5 per channel (ADI-2)").foregroundStyle(.secondary)
+                        Text("5 per channel + Bass (ADI-2)").foregroundStyle(.secondary)
                     } else {
                         Stepper(value: $filterCount, in: 2...12) { Text("\(filterCount)") }
                     }
@@ -562,9 +562,10 @@ struct RoomPage: View {
             let target = RoomResponse.flatTarget()
             // Each response gets its own low-frequency limit: no boosting below the
             // speakers' roll-off, nor in the half octave above it where they already strain.
-            func fit(_ response: FrequencyResponse) -> EQFitter.Result {
+            func fit(_ response: FrequencyResponse, fixed: [EQBand] = []) -> EQFitter.Result {
                 var o = baseOptions
                 o.noBoostBelow = RoomResponse.lowFrequencyLimit(response) * 1.41
+                o.fixedBands = fixed
                 return EQFitter.fit(measurement: response, target: target, options: o)
             }
             let combined = fit(measured)
@@ -578,8 +579,11 @@ struct RoomPage: View {
             result.shapes = RoomResponse.shapes(responses)
             result.outliers = Set(RoomResponse.outliers(result.shapes).map { ids[$0] })
             guard perChannel, let left, let right else { return result }
-            result.left = fit(left)
-            result.right = fit(right)
+            // The ADI-2's Bass and Treble serve both channels: keep the shelves of the
+            // combined fit and fit each channel's bells on top of them.
+            let shared = baseOptions.shelfSlots == nil ? [] : combined.bands.filter { $0.type != .peak }
+            result.left = fit(left, fixed: shared)
+            result.right = fit(right, fixed: shared)
             result.leftShapes = RoomResponse.shapes(lefts)
             result.rightShapes = RoomResponse.shapes(rights)
             return result

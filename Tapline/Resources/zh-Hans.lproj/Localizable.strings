@@ -363,9 +363,9 @@
 "Run on" = "运行于";
 "Correct left and right separately" = "左右分别校正";
 "Needs a left & right measurement. On the ADI-2 this uses Dual EQ." = "需要“左右分别”的测量。在 ADI-2 上会使用 Dual EQ。";
-"Fits the ADI-2's own parametric EQ: five bands per channel (bands 4 and 5 from 200 Hz), 0.5 dB steps. The DAC then corrects every source, not only this Mac." = "按 ADI-2 自带的参数 EQ 来拟合：每声道 5 段（第 4、5 段从 200 Hz 起），步进 0.5 dB。之后由解码器校正所有音源，不只是这台 Mac。";
+"Fits the ADI-2's own EQ: five bands per channel (bands 4 and 5 from 200 Hz) plus its Bass shelf for broad bass, 0.5 dB steps. The DAC then corrects every source, not only this Mac." = "按 ADI-2 自带的 EQ 来拟合：每声道 5 段参数 EQ（第 4、5 段从 200 Hz 起），再加它的 Bass 搁架处理整体低频，步进 0.5 dB。之后由解码器校正所有音源，不只是这台 Mac。";
 "Tapline corrects what this Mac plays, on the current output." = "由 Tapline 在当前输出上校正这台 Mac 播放的声音。";
-"5 per channel (ADI-2)" = "每声道 5 段（ADI-2）";
+"5 per channel + Bass (ADI-2)" = "每声道 5 段 + Bass（ADI-2）";
 "Export for ADI-2 Remote…" = "导出到 ADI-2 Remote…";
 "Preview in Tapline" = "在 Tapline 中试听";
 "Listen to the same correction through Tapline before loading it into the ADI-2" = "载入 ADI-2 之前，先用 Tapline 试听同样的校正";
