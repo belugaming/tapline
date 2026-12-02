@@ -184,6 +184,7 @@ At the top of the page:
 - **EQ** switch: turn the EQ off for this device. Press **⌃⌥⌘B** anywhere to compare with the original sound. The comparison is fair: a correction's preamp makes it a few dB quieter than the original, and louder almost always sounds better, so while the EQ is off Tapline plays the original at the loudness of the EQ. The gain shows next to the switch (*Level-matched −4.6 dB*, for example). It is the EQ's loudness change on pink noise, weighted like a LUFS meter (ITU-R BS.1770), and never a boost. To hear the original at its own level, turn off **Settings → EQ Bypass → Match loudness when bypassing**. Switching crossfades over a few milliseconds, so it doesn't click.
 - **Preset menu**: built-in presets (Bass Boost, Vocal Clarity, Loudness and more) and your own. **Delete Preset** is at the bottom of the menu.
 - **Save** (download icon): save the current curve as a preset. Tick **Include effects** to store crossfeed, limiter and the other effects with it.
+- **Presets on several Macs** (macOS): turn on **Settings → Presets Folder → Keep presets in a folder**. Each preset becomes a JSON file in iCloud Drive/Tapline, or in a folder you choose (Dropbox, a network drive…). Turn it on with the same folder on your other Macs: presets you save, rename or delete on one appear on the others. A preset changed on two Macs at once keeps the later change and saves the other as a *(conflict)* copy. Files iCloud hasn't downloaded yet are fetched first, and are never taken for deleted ones.
 - **A / B**: two independent settings to switch between. Make a change on B, then toggle to hear the difference.
 - **Range** (±6 to ±24 dB) and the **input spectrum** toggle.
 - **⋯**: reset to flat, copy A to B, copy the curve as Equalizer APO text, or choose the **Filter Phase**.
@@ -376,6 +377,8 @@ Global shortcuts work in every app (turn them off in **Settings**):
 | ⌃⌥⌘L | Switch Listen As on or off (see [10. Listen as another device](#10-listen-as-another-device)) |
 
 Inside the app: ⌘Z / ⇧⌘Z undo and redo, ⌘B bypasses the EQ, ⌘K compares A/B, ⌘Q hides Tapline to the menu bar, ⌥⌘Q quits.
+
+**Shortcuts and Siri** (macOS): Tapline's actions are in the Shortcuts app: *Turn EQ On or Off*, *Turn Tapline On or Off*, *Apply Preset*, *Get Current Preset*, *Set Output Gain* and *Turn Correction On or Off* (room correction, crossfeed, Virtual Speakers, Listen as). Use them in a personal automation, for example **When Logic Pro opens → Turn EQ Off**, and **When Logic Pro closes → Turn EQ On** (app automations need macOS 26). Ask Siri "Turn off Tapline EQ", "Apply Warm in Tapline" or "Which Tapline preset is on". The actions change the running Tapline, on the current output.
 
 > **On Windows:** the panel opens from Tapline's icon in the notification area; right-click the icon to quit. The global shortcuts are Ctrl+Alt+Shift+P / B / K / L; inside the app Ctrl+Z / Ctrl+Y undo and redo, Ctrl+B bypasses the EQ and Ctrl+K compares A/B. Closing the window keeps Tapline in the notification area.
 

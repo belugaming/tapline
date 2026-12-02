@@ -33,7 +33,15 @@ final class AppModel {
     private(set) var powerOn: Bool
     private(set) var profiles: [String: DSPSettings] = [:]
     private(set) var appSettings: [String: AppAudioSettings] = [:]
-    private(set) var userPresets: [EQPreset] = []
+    private(set) var userPresets: [EQPreset] = [] {
+        // Siri phrases name presets (see TaplineIntents).
+        didSet {
+            presetFolder.localPresetsChanged(userPresets)
+            if userPresets.map(\.name) != oldValue.map(\.name) { IntentTarget.presetsChanged() }
+        }
+    }
+    /// "Keep presets in a folder" (Settings): syncs `userPresets` with iCloud Drive or another folder.
+    let presetFolder = PresetFolder()
     private(set) var compareSlot: CompareSlot = .a
     private(set) var canUndo = false
     private(set) var canRedo = false
@@ -133,6 +141,8 @@ final class AppModel {
         globalShortcutsEnabled = defaults.object(forKey: Keys.shortcuts) as? Bool ?? true
         levelMatchedBypass = defaults.object(forKey: Keys.levelMatchedBypass) as? Bool ?? true
         loadStoredSettings()
+        // A newer build waiting for the old one to quit starts syncing once it has taken over.
+        if !DebugSnapshot.isActive && !SingleInstance.otherInstanceRunning { presetFolder.attach(to: self) }
         postAnalyzer.tiltDBPerOctave = analyzerTilt
         preAnalyzer.tiltDBPerOctave = analyzerTilt
         preAnalyzer.decay = 0.9
@@ -207,6 +217,7 @@ final class AppModel {
                 self.takeoverObserver = nil
                 self.powerOn = self.defaults.bool(forKey: Keys.power)
                 self.loadStoredSettings()
+                self.presetFolder.attach(to: self)
                 self.log.info("other instance quit, taking over")
                 if self.powerOn { Task { await self.setPower(true) } }
             }
@@ -336,13 +347,14 @@ final class AppModel {
     private func pushSettings() {
         guard engine.isRunning else { return }
         pushParams()
-        engine.kernel.setSpeakers(settings, layout: engine.speakerLayout, firstChannel: engine.speakerFirstChannel, sampleRate: engine.sampleRate)
+        engine.kernel.setSpeakers(playingSettings, layout: engine.speakerLayout, firstChannel: engine.speakerFirstChannel, sampleRate: engine.sampleRate)
         pushVirtualSpeakers()
         pushLinearPhase()
     }
 
     private func pushParams() {
-        engine.kernel.setSettings(settings, sampleRate: engine.sampleRate, levelMatchedBypass: levelMatchedBypass,
+        // An ABX trial plays its own EQ state (playingSettings); loudness follows the stored settings.
+        engine.kernel.setSettings(playingSettings, sampleRate: engine.sampleRate, levelMatchedBypass: levelMatchedBypass,
                                   simulation: simulation, simulating: simulating, loudness: loudness,
                                   protection: hearing.protectionParams(uid: currentDeviceUID, volumeDB: outputVolumeDB))
     }
@@ -391,7 +403,7 @@ final class AppModel {
     /// every 50 ms and always for the newest curve; the kernel crossfades each new FIR in over
     /// 50 ms, so dragging stays smooth.
     private func pushLinearPhase() {
-        let phase = settings.filterPhase
+        let phase = playingSettings.filterPhase
         let lengths = FilterPhase.allCases.filter(\.isLinear)
         // The FIRs cover the stereo pair: a surround output keeps minimum phase (the kernel
         // would not play them either).
@@ -401,7 +413,7 @@ final class AppModel {
             for length in lengths { engine.kernel.removeLinearPhase(length) }
             return
         }
-        let spec = LinearPhaseEQ.Spec(settings: settings, sampleRate: engine.sampleRate)
+        let spec = LinearPhaseEQ.Spec(settings: playingSettings, sampleRate: engine.sampleRate)
         if spec == engine.kernel.linearPhaseSpec(phase) {
             firWanted = nil
             // The kernel plays the other length until this one's FIR is there; now it can go.
@@ -443,7 +455,7 @@ final class AppModel {
                     guard self.engine.isRunning, let fir else { return }
                     // Even when the curve moved on meanwhile, it is closer than the FIR playing.
                     // The kernel refuses one made for a rate it no longer runs at.
-                    if self.settings.filterPhase == fir.spec.phase { self.engine.kernel.setLinearPhase(fir) }
+                    if self.playingSettings.filterPhase == fir.spec.phase { self.engine.kernel.setLinearPhase(fir) }
                     // Then catch up with the curve as it is now (it may also have gone back).
                     self.pushLinearPhase()
                 }
@@ -455,7 +467,7 @@ final class AppModel {
     /// changed. Loaded the first time the effect is switched on, then kept while it is off
     /// so switching it on again is instant.
     private func pushVirtualSpeakers() {
-        let fx = settings.effects
+        let fx = playingSettings.effects
         guard fx.virtualSpeakersEnabled || engine.kernel.virtualSpeakersKey != nil else { return }
         let set = speakers.resolve(fx.virtualSpeakers)
         let key = VirtualSpeakerLibrary.key(set.id, sampleRate: engine.sampleRate)
@@ -799,6 +811,48 @@ final class AppModel {
         alternate[currentDeviceUID] = settings
     }
 
+    // MARK: - ABX blind test
+
+    /// What an ABX test can compare.
+    enum ABXSource: Hashable {
+        case current, otherSlot, bypass
+        case preset(UUID)
+    }
+
+    /// While an ABX test runs: what the kernel plays instead of `settings` (A, B or X, level
+    /// matched). The EQ page and the stored settings never see it.
+    @ObservationIgnored private var abxPlaying: DSPSettings?
+
+    /// The settings the kernel plays: `settings`, or A, B or X during an ABX test.
+    private var playingSettings: DSPSettings { abxPlaying ?? settings }
+
+    var hasOtherCompareSlot: Bool { alternate[currentDeviceUID] != nil }
+
+    /// The state an ABX source stands for on the current device (nil if it does not exist).
+    func abxSettings(for source: ABXSource) -> DSPSettings? {
+        var s = settings
+        switch source {
+        case .current:
+            break
+        case .bypass:
+            s.eqEnabled = false
+        case .otherSlot:
+            guard let other = alternate[currentDeviceUID] else { return nil }
+            s = other
+            s.filterPhase = settings.filterPhase
+        case .preset(let id):
+            guard let preset = allPresets.first(where: { $0.id == id }) else { return nil }
+            preset.apply(to: &s)
+        }
+        return s
+    }
+
+    /// Plays `state` instead of the current settings (nil goes back to them).
+    func playForABX(_ state: DSPSettings?) {
+        abxPlaying = state
+        pushSettings()
+    }
+
     // MARK: - Bands
 
     var selectedBand: EQBand? {
@@ -868,6 +922,13 @@ final class AppModel {
         scheduleSave()
     }
 
+    /// The presets after a sync with the preset folder (see PresetFolder).
+    func replaceUserPresets(_ presets: [EQPreset]) {
+        guard presets != userPresets else { return }
+        userPresets = presets
+        scheduleSave()
+    }
+
     /// Imports an Equalizer APO / AutoEQ text, applies it, and saves it as a preset.
     @discardableResult
     func importParametricEQ(_ text: String, name: String, source: String? = nil, saveAsPreset: Bool = true) throws -> EQPreset? {
@@ -913,6 +974,53 @@ final class AppModel {
             return userPresets[existing]
         }
         return saveCurrentAsPreset(named: name, source: source)
+    }
+
+    // MARK: - Hearing compensation
+
+    /// How many of `bands` still fit next to the current EQ's.
+    var freeBandSlots: Int { max(0, DSPSettings.maxBands - settings.bands.count) }
+
+    /// Adds the hearing compensation's bands to the current EQ (for instance on top of a
+    /// headphone correction). With too few free slots the smallest boosts are left out.
+    /// Returns how many bands were added.
+    @discardableResult
+    func addHearingCompensation(_ bands: [EQBand]) -> Int {
+        let kept = Array(bands.sorted { $0.gain > $1.gain }.prefix(freeBandSlots))
+            .sorted { ($0.channels.rawValue, $0.frequency) < ($1.channels.rawValue, $1.frequency) }
+        guard !kept.isEmpty else { return 0 }
+        mutate { s in
+            let before = s.effectivePreampDB(sampleRate: engine.sampleRate)
+            s.bands += kept
+            s.eqEnabled = true
+            // A manual preamp does not make room for the boosts by itself: lower it by as much
+            // as the new curve needs more than the old one did.
+            if !s.autoPreamp {
+                var auto = s
+                auto.autoPreamp = true
+                var old = s
+                old.bands.removeLast(kept.count)
+                old.autoPreamp = true
+                let extra = old.effectivePreampDB(sampleRate: engine.sampleRate) - auto.effectivePreampDB(sampleRate: engine.sampleRate)
+                s.preampDB = (before - max(0, extra)).clamped(to: DSPSettings.preampRange)
+            }
+        }
+        selectedBandID = nil
+        return kept.count
+    }
+
+    /// Saves the hearing compensation on its own as a preset (replacing one of the same name).
+    @discardableResult
+    func saveHearingCompensationPreset(_ bands: [EQBand], name: String) -> EQPreset {
+        var preset = EQPreset(name: name, bands: bands, autoPreamp: true, source: String(localized: "Tapline hearing test"))
+        if let existing = userPresets.firstIndex(where: { $0.name == name }) {
+            preset.id = userPresets[existing].id
+            userPresets[existing] = preset
+        } else {
+            userPresets.append(preset)
+        }
+        scheduleSave()
+        return preset
     }
 
     func exportParametricEQ() -> String {
@@ -986,6 +1094,9 @@ final class AppModel {
     }
 
     func resetEverything() {
+        // Leave the preset folder as it is: removing the presets here must not empty it on
+        // the other Macs.
+        presetFolder.disable(forget: true)
         profiles = [:]
         appSettings = [:]
         userPresets = []

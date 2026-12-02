@@ -621,12 +621,17 @@ struct MeasurementChart: View {
     var spreadLow: [Double] = []
     var spreadHigh: [Double] = []
     var positions: [[Double]] = []
+    /// A saved room measurement and its predicted result, to check a new measurement against.
+    var reference: [Double] = []
+    var referencePredicted: [Double] = []
+    var showsPredicted = true
 
     var body: some View {
         Canvas { ctx, size in
             let rect = CGRect(origin: .zero, size: size).insetBy(dx: 30, dy: 10).offsetBy(dx: 12, dy: -4)
             let f = result.frequencies
-            let all = result.measurement + result.target + result.predicted
+            let extra = (reference.count == result.frequencies.count ? reference : []) + (referencePredicted.count == result.frequencies.count ? referencePredicted : [])
+            let all = result.measurement + result.target + (showsPredicted ? result.predicted : []) + extra
             let lo = ((all.min() ?? -10) / 5).rounded(.down) * 5 - 5
             let hi = ((all.max() ?? 10) / 5).rounded(.up) * 5 + 5
             func x(_ freq: Double) -> CGFloat { rect.minX + CGFloat(log(freq / 20) / log(1000)) * rect.width }
@@ -665,9 +670,17 @@ struct MeasurementChart: View {
             for curve in positions where curve.count == f.count {
                 inside.stroke(line(curve), with: .color(.white.opacity(0.22)), lineWidth: 0.8)
             }
+            if reference.count == f.count {
+                ctx.stroke(line(reference), with: .color(.orange.opacity(0.7)), lineWidth: 1)
+            }
+            if referencePredicted.count == f.count {
+                ctx.stroke(line(referencePredicted), with: .color(Theme.accent), style: StrokeStyle(lineWidth: 1.4, dash: [5, 3]))
+            }
             ctx.stroke(line(result.measurement), with: .color(.gray), lineWidth: 1.2)
             ctx.stroke(line(result.target), with: .color(.white.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-            ctx.stroke(line(result.predicted), with: .color(Theme.accent), lineWidth: 1.8)
+            if showsPredicted {
+                ctx.stroke(line(result.predicted), with: .color(Theme.accent), lineWidth: 1.8)
+            }
         }
         .instrumentPanel(radius: 8)
     }
