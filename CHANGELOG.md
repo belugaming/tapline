@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Check the ADI-2's correction**: on the Room page with **RME ADI-2 DAC** chosen, **Save for Checking** keeps the measurement and the result the correction should give. Load the preset into the ADI-2, switch its EQ on and measure again: the chart shows the saved room, the predicted result and what the room measures now, and says how far it is off the prediction. The saved measurement is kept until you clear it, so you can check on another day.
+
 ### Improved
 - **Room correction on the RME ADI-2 DAC** now also uses the DAC's Bass shelf, as the ADI-2's "7-band" EQ does, on top of its five bands. A broad bass hump, such as speakers standing near a wall, is taken out with the shelf, so all five bands are left for the room's resonances. With left and right corrected separately (Dual EQ), both channels share the one Bass setting the ADI-2 has, and each keeps its own five bands. The preset loads the shelf with the EQ, so turning the DAC's Bass knob afterwards changes the correction.
 

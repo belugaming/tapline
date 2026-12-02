@@ -227,6 +227,27 @@ private let rmeSample = """
         #expect(back.first { $0.type == .lowShelf }?.gain == bass.gain)
     }
 
+    @Test func checksANewMeasurementAgainstThePrediction() throws {
+        let options = ADI2Preset.fitOptions(roomOptions)
+        let before = EQFitter.fit(measurement: boomyRoom(), target: RoomResponse.flatTarget(), options: options)
+        let data = try JSONEncoder().encode(RoomReference(combined: before))
+        let reference = try JSONDecoder().decode(RoomReference.self, from: data)
+
+        // The room as the ADI-2 should leave it: the measurement with the correction applied.
+        let grid = EQFitter.grid
+        let eq = ResponseCurve.responseDB(bands: before.bands, frequencies: grid, sampleRate: 48_000)
+        let corrected = FrequencyResponse(frequencies: grid, levels: zip(boomyRoom().resampled(to: grid), eq).map(+))
+        let after = EQFitter.fit(measurement: corrected, target: RoomResponse.flatTarget(), options: options)
+        let check = try #require(reference.check(after, upTo: 500))
+        #expect(check.offPredictionDB < 0.5, "\(check)")
+        #expect(abs(check.nowDB - before.errorAfterDB) < 0.5)
+        #expect(check.beforeDB == before.errorBeforeDB)
+
+        // Without the correction the new measurement is far from the prediction.
+        let uncorrected = try #require(reference.check(before, upTo: 500))
+        #expect(uncorrected.offPredictionDB > 1.5)
+    }
+
     @Test func bothChannelsShareTheFixedShelf() throws {
         var options = ADI2Preset.fitOptions(roomOptions)
         let combined = EQFitter.fit(measurement: boomyRoom(offset: 4), target: RoomResponse.flatTarget(), options: options)

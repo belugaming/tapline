@@ -647,3 +647,13 @@
 "Check for updates automatically" = "自动检查更新";
 "Check Now" = "立即检查";
 "Tapline looks for a new version once a day and asks before installing it. Your settings, presets and audio permission are kept." = "Tapline 每天检查一次新版本，安装前会先询问你。你的设置、预设和音频权限都会保留。";
+"Saved" = "已保存";
+"Predicted" = "预计";
+"Save for Checking" = "保存以便验证";
+"Keeps this measurement and the result the correction should give. Load the correction into the ADI-2, measure again, and the chart shows how close the room came." = "保存这次测量和校正后应有的结果。把校正载入 ADI-2 后再测一次，图上会显示实际结果和预计差多少。";
+"Clear Saved" = "清除已保存";
+"Forget the saved measurement and prediction" = "删除已保存的测量和预计结果";
+"Saved. Load the correction into the ADI-2, switch its EQ on, then clear the measurements and measure again at the same positions." = "已保存。把校正载入 ADI-2 并打开它的 EQ，然后清除测量，在相同位置重新测量。";
+"The correction works as predicted." = "校正效果和预计一致。";
+"The room differs from the prediction. If this measurement was taken with the ADI-2's EQ on, check that the preset is loaded and that Bass/Treble are not turned; otherwise measure again with the EQ on." = "实测和预计不一致。如果这次是开着 ADI-2 的 EQ 测的，请检查预设是否已载入、Bass/Treble 有没有被调过；如果没开，请打开 EQ 再测。";
+"Saved %@: deviation %.1f dB, predicted %.1f dB. Now %.1f dB, %.1f dB off the prediction." = "%1$@ 保存：偏差 %2$.1f dB，预计校正后 %3$.1f dB。现在 %4$.1f dB，与预计相差 %5$.1f dB。";

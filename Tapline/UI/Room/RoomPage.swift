@@ -31,6 +31,9 @@ struct RoomPage: View {
     @AppStorage(DebugSnapshot.key("roomHardware")) private var hardware: Hardware = .tapline
     @AppStorage(DebugSnapshot.key("roomSeparate")) private var separate = true
 
+    /// A measurement and its predicted correction, saved to check the ADI-2 against later (`RoomReference`).
+    @AppStorage(DebugSnapshot.key("roomReference")) private var referenceData = Data()
+
     @State private var fits: Fits?
     @State private var applied = false
     @State private var chartChannel: EQChannels = .left
@@ -340,13 +343,22 @@ struct RoomPage: View {
                 }
                 let shown = fits.result(for: chartChannel)
                 let overlay = fits.overlay(for: chartChannel)
+                let channel: EQChannels = fits.isSeparate ? chartChannel : .both
+                let saved = hardware == .adi2 ? reference?.curves(for: channel) : nil
                 MeasurementChart(result: shown, spreadLow: overlay.low, spreadHigh: overlay.high,
-                                 positions: showPositions ? overlay.positions : [])
+                                 positions: showPositions ? overlay.positions : [],
+                                 reference: saved?.measured ?? [], referencePredicted: saved?.predicted ?? [],
+                                 showsPredicted: saved == nil)
                     .frame(height: 200)
                 HStack(spacing: 14) {
                     RoomLegend(color: .gray, text: "Measured")
                     RoomLegend(color: .white, dashed: true, text: "Target")
-                    RoomLegend(color: Theme.accent, text: "With EQ")
+                    if saved != nil {
+                        RoomLegend(color: .orange, text: "Saved")
+                        RoomLegend(color: Theme.accent, dashed: true, text: "Predicted")
+                    } else {
+                        RoomLegend(color: Theme.accent, text: "With EQ")
+                    }
                     if !overlay.positions.isEmpty {
                         RoomLegend(color: .gray, band: true, text: "Spread")
                             .help(Text("One standard deviation between the measured positions. Where it is wide, the response changes from spot to spot and the average is less certain."))
@@ -355,11 +367,21 @@ struct RoomPage: View {
                             .help(Text("Show the curve of each measured position"))
                     }
                     Spacer()
-                    Text(String(format: String(localized: "Deviation %.1f → %.1f dB"), shown.errorBeforeDB, shown.errorAfterDB))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        if saved == nil {
+                        Text(String(format: String(localized: "Deviation %.1f → %.1f dB"), shown.errorBeforeDB, shown.errorAfterDB))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .font(.caption)
+                if let saved {
+                    if saved.measured == shown.measurement {
+                        Text("Saved. Load the correction into the ADI-2, switch its EQ on, then clear the measurements and measure again at the same positions.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    } else if let check = reference?.check(shown, channel: channel, upTo: correctBelow) {
+                        referenceCheck(check)
+                    }
+                }
                 FilterList(bands: fits.isSeparate ? shown.bands : fits.combined.bands)
             } else {
                 Text("Measure at least once to see the room response here.")
@@ -421,6 +443,14 @@ struct RoomPage: View {
                     Button("Preview in Tapline", action: applyInTapline)
                         .disabled(fits == nil)
                         .help(Text("Listen to the same correction through Tapline before loading it into the ADI-2"))
+                    if reference == nil {
+                        Button("Save for Checking", action: saveReference)
+                            .disabled(fits == nil)
+                            .help(Text("Keeps this measurement and the result the correction should give. Load the correction into the ADI-2, measure again, and the chart shows how close the room came."))
+                    } else {
+                        Button("Clear Saved") { referenceData = Data() }
+                            .help(Text("Forget the saved measurement and prediction"))
+                    }
                 } else {
                     Button(action: applyInTapline) {
                         Label(applied ? "Applied" : "Apply to \(outputName)", systemImage: applied ? "checkmark" : "wand.and.stars")
@@ -445,6 +475,30 @@ struct RoomPage: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var reference: RoomReference? {
+        referenceData.isEmpty ? nil : try? JSONDecoder().decode(RoomReference.self, from: referenceData)
+    }
+
+    private func saveReference() {
+        guard let fits, let data = try? JSONEncoder().encode(RoomReference(combined: fits.combined, left: fits.left, right: fits.right)) else { return }
+        referenceData = data
+    }
+
+    private func referenceCheck(_ check: RoomReference.Check) -> some View {
+        let date = reference?.date.formatted(date: .abbreviated, time: .omitted) ?? ""
+        let verdict: String = check.offPredictionDB <= 1.5
+            ? String(localized: "The correction works as predicted.")
+            : String(localized: "The room differs from the prediction. If this measurement was taken with the ADI-2's EQ on, check that the preset is loaded and that Bass/Treble are not turned; otherwise measure again with the EQ on.")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(String(format: String(localized: "Saved %@: deviation %.1f dB, predicted %.1f dB. Now %.1f dB, %.1f dB off the prediction."),
+                        date, check.beforeDB, check.predictedDB, check.nowDB, check.offPredictionDB))
+                .monospacedDigit()
+            Text(verdict).foregroundStyle(.secondary)
+        }
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func applyInTapline() {
