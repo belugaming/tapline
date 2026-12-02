@@ -30,6 +30,8 @@ struct SettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
 
+                PresetFolderCard(folder: model.presetFolder)
+
                 Card(title: "EQ Bypass", subtitle: "What you hear when the EQ is switched off (EQ switch, ⌘B, ⌃⌥⌘B, menu bar).", systemImage: "power") {
                     Toggle("Match loudness when bypassing", isOn: Binding(get: { model.levelMatchedBypass }, set: { model.levelMatchedBypass = $0 }))
                     Text("A correction usually lowers the level a few dB to make room for its boosts, so without it the music plays louder, and louder tends to sound better. With this on, the bypassed sound plays at the loudness of the EQ (measured on pink noise, like a LUFS meter), so the comparison is fair. It never raises the level.")
@@ -155,5 +157,75 @@ struct SettingsPage: View {
         case .denied: "System Audio Recording: denied"
         case .unknown: "System Audio Recording: not decided yet"
         }
+    }
+}
+
+/// "Keep presets in a folder": iCloud Drive or any folder, shared with your other Macs.
+private struct PresetFolderCard: View {
+    let folder: PresetFolder
+
+    var body: some View {
+        Card(title: "Presets Folder", subtitle: "Share your presets with your other Macs through iCloud Drive or another synced folder.", systemImage: "folder") {
+            Toggle("Keep presets in a folder", isOn: Binding(get: { folder.isEnabled }, set: { on in
+                if !on {
+                    folder.disable()
+                } else if PresetFolder.defaultFolder != nil || FileManager.default.fileExists(atPath: folder.folder.path) {
+                    folder.enable()
+                } else {
+                    choose()
+                }
+            }))
+            HStack {
+                Label(folder.folderDisplayName, systemImage: folder.folderDisplayName.hasPrefix(String(localized: "iCloud Drive")) ? "icloud" : "folder")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(folder.folder.path)
+                Spacer()
+                Button("Choose…") { choose() }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.folder]) }
+                    .disabled(!FileManager.default.fileExists(atPath: folder.folder.path))
+            }
+            .font(.callout)
+            if folder.isEnabled {
+                statusLine
+            }
+            Text("Each preset is a file in this folder. Turning this on copies your presets into it and adds the ones already there; your other Macs do the same when they use the same folder. A preset changed on two Macs at once keeps the later change and saves the other as a \"(conflict)\" copy. Turning it off keeps your presets on this Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        switch folder.status {
+        case .off:
+            EmptyView()
+        case .syncing:
+            Label("Syncing…", systemImage: "arrow.triangle.2.circlepath").font(.caption)
+        case .synced(let count):
+            Label("Up to date · \(count) presets", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+        case .waiting(let files):
+            Label("Waiting for \(files) files to download", systemImage: "icloud.and.arrow.down").font(.caption).foregroundStyle(.secondary)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+        }
+        if let last = folder.conflicts.last {
+            Label(String(format: String(localized: "Changed on two Macs at once: kept both, see “%@”."), last), systemImage: "doc.on.doc")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Use Folder")
+        panel.message = String(localized: "Choose a folder for your presets, for example in iCloud Drive or Dropbox.")
+        panel.directoryURL = folder.isEnabled ? folder.folder : (PresetFolder.iCloudDrive ?? FileManager.default.homeDirectoryForCurrentUser)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        folder.enable(folder: url)
     }
 }

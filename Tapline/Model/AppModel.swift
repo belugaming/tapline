@@ -33,8 +33,13 @@ final class AppModel {
     private(set) var appSettings: [String: AppAudioSettings] = [:]
     private(set) var userPresets: [EQPreset] = [] {
         // Siri phrases name presets (see TaplineIntents).
-        didSet { if userPresets.map(\.name) != oldValue.map(\.name) { IntentTarget.presetsChanged() } }
+        didSet {
+            presetFolder.localPresetsChanged(userPresets)
+            if userPresets.map(\.name) != oldValue.map(\.name) { IntentTarget.presetsChanged() }
+        }
     }
+    /// "Keep presets in a folder" (Settings): syncs `userPresets` with iCloud Drive or another folder.
+    let presetFolder = PresetFolder()
     private(set) var compareSlot: CompareSlot = .a
     private(set) var canUndo = false
     private(set) var canRedo = false
@@ -134,6 +139,8 @@ final class AppModel {
         globalShortcutsEnabled = defaults.object(forKey: Keys.shortcuts) as? Bool ?? true
         levelMatchedBypass = defaults.object(forKey: Keys.levelMatchedBypass) as? Bool ?? true
         loadStoredSettings()
+        // A newer build waiting for the old one to quit starts syncing once it has taken over.
+        if !DebugSnapshot.isActive && !SingleInstance.otherInstanceRunning { presetFolder.attach(to: self) }
         postAnalyzer.tiltDBPerOctave = analyzerTilt
         preAnalyzer.tiltDBPerOctave = analyzerTilt
         preAnalyzer.decay = 0.9
@@ -204,6 +211,7 @@ final class AppModel {
                 self.takeoverObserver = nil
                 self.powerOn = self.defaults.bool(forKey: Keys.power)
                 self.loadStoredSettings()
+                self.presetFolder.attach(to: self)
                 self.log.info("other instance quit, taking over")
                 if self.powerOn { Task { await self.setPower(true) } }
             }
@@ -856,6 +864,13 @@ final class AppModel {
         scheduleSave()
     }
 
+    /// The presets after a sync with the preset folder (see PresetFolder).
+    func replaceUserPresets(_ presets: [EQPreset]) {
+        guard presets != userPresets else { return }
+        userPresets = presets
+        scheduleSave()
+    }
+
     /// Imports an Equalizer APO / AutoEQ text, applies it, and saves it as a preset.
     @discardableResult
     func importParametricEQ(_ text: String, name: String, source: String? = nil, saveAsPreset: Bool = true) throws -> EQPreset? {
@@ -1021,6 +1036,9 @@ final class AppModel {
     }
 
     func resetEverything() {
+        // Leave the preset folder as it is: removing the presets here must not empty it on
+        // the other Macs.
+        presetFolder.disable(forget: true)
         profiles = [:]
         appSettings = [:]
         userPresets = []
