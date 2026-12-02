@@ -377,6 +377,8 @@ Tapline 跟随 macOS 当前选中的输出设备，**每个设备各自保存一
 
 在 Tapline 里：⌘Z / ⇧⌘Z 撤销和重做，⌘B 旁通 EQ，⌘K A/B 对比，⌘Q 隐藏到菜单栏，⌥⌘Q 彻底退出。
 
+**快捷指令和 Siri**（macOS）：“快捷指令”App 里有 Tapline 的操作：*开启或关闭 EQ*、*开启或关闭 Tapline*、*应用预设*、*获取当前预设*、*设置输出增益*、*开启或关闭校正*（房间校正、交叉馈送、虚拟音箱、模拟试听）。可以用在个人自动化里，比如 **打开 Logic Pro 时 → 关闭 EQ**，**关闭 Logic Pro 时 → 开启 EQ**（App 打开/关闭自动化需要 macOS 26）。也可以对 Siri 说“关闭 Tapline 的 EQ”“在 Tapline 中应用 Warm”“Tapline 现在用的是哪个预设”。这些操作作用于正在运行的 Tapline 和当前输出设备。
+
 > **Windows 上：** 面板从通知区域（托盘）里的 Tapline 图标打开，右键点图标可以退出。全局快捷键是 Ctrl+Alt+Shift+P / B / K / L；在 Tapline 里 Ctrl+Z / Ctrl+Y 撤销和重做，Ctrl+B 旁通 EQ，Ctrl+K A/B 对比。关闭窗口后 Tapline 会留在托盘里。
 
 <br clear="right">
