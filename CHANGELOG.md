@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Hearing test and personal compensation** (Assistant page): a short test on your headphones plays soft beeping tones from 125 Hz to 8 kHz, one ear at a time, and finds how quiet each one can get before you stop hearing it. The result compares your two ears and the frequencies with each other. From it Tapline suggests a gentle compensation EQ that only evens out the difference between your ears and fills narrow dips halfway, with at most +6 dB, as separate left and right bands. Add it to your current EQ (for instance on top of your headphone correction) or save it as a preset. Turn the volume down before you start: Tapline plays a sample tone to set it with. This is not a medical hearing test: without calibrated headphones the result is relative, and only meant for fine-tuning your EQ.
+
 ## [0.7.0] - 2026-11-03
 
 ### Added

@@ -10,6 +10,7 @@ struct AssistantPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HeadphoneCorrectionCard()
+                    HearingTestCard()
                     ListenAsCard().id("listen")
                     HStack(alignment: .top, spacing: 16) {
                         QuickToneCard()

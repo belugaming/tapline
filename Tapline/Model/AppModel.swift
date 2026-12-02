@@ -858,6 +858,53 @@ final class AppModel {
         return saveCurrentAsPreset(named: name, source: source)
     }
 
+    // MARK: - Hearing compensation
+
+    /// How many of `bands` still fit next to the current EQ's.
+    var freeBandSlots: Int { max(0, DSPSettings.maxBands - settings.bands.count) }
+
+    /// Adds the hearing compensation's bands to the current EQ (for instance on top of a
+    /// headphone correction). With too few free slots the smallest boosts are left out.
+    /// Returns how many bands were added.
+    @discardableResult
+    func addHearingCompensation(_ bands: [EQBand]) -> Int {
+        let kept = Array(bands.sorted { $0.gain > $1.gain }.prefix(freeBandSlots))
+            .sorted { ($0.channels.rawValue, $0.frequency) < ($1.channels.rawValue, $1.frequency) }
+        guard !kept.isEmpty else { return 0 }
+        mutate { s in
+            let before = s.effectivePreampDB(sampleRate: engine.sampleRate)
+            s.bands += kept
+            s.eqEnabled = true
+            // A manual preamp does not make room for the boosts by itself: lower it by as much
+            // as the new curve needs more than the old one did.
+            if !s.autoPreamp {
+                var auto = s
+                auto.autoPreamp = true
+                var old = s
+                old.bands.removeLast(kept.count)
+                old.autoPreamp = true
+                let extra = old.effectivePreampDB(sampleRate: engine.sampleRate) - auto.effectivePreampDB(sampleRate: engine.sampleRate)
+                s.preampDB = (before - max(0, extra)).clamped(to: DSPSettings.preampRange)
+            }
+        }
+        selectedBandID = nil
+        return kept.count
+    }
+
+    /// Saves the hearing compensation on its own as a preset (replacing one of the same name).
+    @discardableResult
+    func saveHearingCompensationPreset(_ bands: [EQBand], name: String) -> EQPreset {
+        var preset = EQPreset(name: name, bands: bands, autoPreamp: true, source: String(localized: "Tapline hearing test"))
+        if let existing = userPresets.firstIndex(where: { $0.name == name }) {
+            preset.id = userPresets[existing].id
+            userPresets[existing] = preset
+        } else {
+            userPresets.append(preset)
+        }
+        scheduleSave()
+        return preset
+    }
+
     func exportParametricEQ() -> String {
         let s = settings
         return ParametricEQFormat.export(bands: s.bands, preampDB: s.effectivePreampDB(sampleRate: engine.sampleRate))
