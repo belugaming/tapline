@@ -39,10 +39,16 @@ public enum ADI2Preset {
         o.maxBoostDB = min(o.maxBoostDB, gainRange.upperBound)
         o.maxCutDB = min(o.maxCutDB, -gainRange.lowerBound)
         o.maxQ = min(o.maxQ, 9.9)
+        // Bass and Treble make it "7-band with included Bass/Treble" (manual, chapter 8.3):
+        // the preset loads them with the bells.
+        o.shelfSlots = EQFitter.ShelfSlots(
+            low: EQFitter.Slot(frequencyRange: bassRange, qRange: shelfQRange, frequencyStep: 1),
+            high: EQFitter.Slot(frequencyRange: trebleRange, qRange: shelfQRange, frequencyStep: 100))
         return o
     }
 
-    /// Bass and Treble are fixed shelves (manual, chapter 12.3).
+    /// Bass and Treble are fixed shelves (manual, chapter 12.3): Bass 20-150 Hz in
+    /// 1 Hz steps, Treble 3-10 kHz in 100 Hz steps, Q 0.5-1.5, the same for both channels.
     static let bassRange: ClosedRange<Double> = 20...150
     static let trebleRange: ClosedRange<Double> = 3000...10_000
     static let shelfQRange: ClosedRange<Double> = 0.5...1.5

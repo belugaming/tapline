@@ -400,21 +400,38 @@ struct PresetMenu: View {
 
 struct CompareButton: View {
     @Environment(AppModel.self) private var model
+    @State private var blindTest = false
 
     var body: some View {
-        Button {
-            model.toggleCompare()
-        } label: {
-            HStack(spacing: 2) {
-                Text("A").fontWeight(model.compareSlot == .a ? .bold : .regular)
-                    .foregroundStyle(model.compareSlot == .a ? Theme.accent : .secondary)
-                Text("/").foregroundStyle(.tertiary)
-                Text("B").fontWeight(model.compareSlot == .b ? .bold : .regular)
-                    .foregroundStyle(model.compareSlot == .b ? Theme.accent : .secondary)
+        HStack(spacing: 4) {
+            Button {
+                model.toggleCompare()
+            } label: {
+                HStack(spacing: 2) {
+                    Text("A").fontWeight(model.compareSlot == .a ? .bold : .regular)
+                        .foregroundStyle(model.compareSlot == .a ? Theme.accent : .secondary)
+                    Text("/").foregroundStyle(.tertiary)
+                    Text("B").fontWeight(model.compareSlot == .b ? .bold : .regular)
+                        .foregroundStyle(model.compareSlot == .b ? Theme.accent : .secondary)
+                }
+                .monospaced()
             }
-            .monospaced()
+            .help(Text("Switch between two EQ settings to compare them"))
+            .contextMenu {
+                Button("Blind Test (ABX)…") { blindTest = true }
+            }
+
+            Button {
+                blindTest = true
+            } label: {
+                Label("Blind Test (ABX)…", systemImage: "questionmark.square.dashed")
+                    .labelStyle(.iconOnly)
+            }
+            .help(Text("Blind test (ABX): check whether you can really hear the difference between two EQ settings"))
         }
-        .help(Text("Switch between two EQ settings to compare them"))
+        .sheet(isPresented: $blindTest) {
+            ABXTestSheet().environment(model)
+        }
     }
 }
 

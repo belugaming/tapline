@@ -54,9 +54,23 @@ final class RoomMeasurementService {
         /// The suggested microphone position it was taken at (0 ..< `positionCount`),
         /// nil once all of them were measured.
         var position: Int?
+        /// Impulse responses, kept in memory for the decay and reflection analyses: one for a
+        /// single sweep, left and right for a stereo run.
+        var impulse: RoomImpulse?
+        var leftImpulse: RoomImpulse?
+        var rightImpulse: RoomImpulse?
 
         var leftResponse: FrequencyResponse? { left ?? (speakers == .left ? response : nil) }
         var rightResponse: FrequencyResponse? { right ?? (speakers == .right ? response : nil) }
+
+        /// The impulse response of one speaker (`.left`, `.right`) or of what played (`.both`).
+        func impulse(for channel: EQChannels) -> RoomImpulse? {
+            switch channel {
+            case .left: leftImpulse ?? (speakers == .left ? impulse : nil)
+            case .right: rightImpulse ?? (speakers == .right ? impulse : nil)
+            default: impulse ?? leftImpulse
+            }
+        }
 
         enum Quality { case good, fair, noisy, clipped }
 
@@ -87,6 +101,57 @@ final class RoomMeasurementService {
 
     var isBusy: Bool { phase != .idle }
 
+    // MARK: - Subwoofer check
+
+    /// What played in one of the subwoofer check's three measurements.
+    enum SubCheckPart: String, CaseIterable, Identifiable {
+        case subwoofer, speakers, together
+        var id: String { rawValue }
+
+        var title: LocalizedStringResource {
+            switch self {
+            case .subwoofer: "Subwoofer only"
+            case .speakers: "Speakers only"
+            case .together: "Together"
+            }
+        }
+    }
+
+    struct SubCheckRun {
+        var date = Date()
+        let impulse: RoomImpulse
+        let peakDB: Double
+        let snrDB: Double
+    }
+
+    /// The subwoofer check's measurements, kept apart from the ones the correction averages.
+    private(set) var subCheck: [SubCheckPart: SubCheckRun] = [:]
+    private var measuringPart: SubCheckPart?
+
+    func clearSubCheck() { subCheck = [:] }
+
+    /// One sweep on both channels, filed as `part` of the subwoofer check. The user switches
+    /// the subwoofer or the speakers off for the first two.
+    func measureSubCheck(_ part: SubCheckPart, output: AudioDevice, input: AudioDevice, channel: Int) async {
+        guard !isBusy else { return }
+        guard await microphoneAccess() else {
+            lastMessage = String(localized: "Tapline needs microphone access to measure your speakers.")
+            return
+        }
+        lastMessage = nil
+        measuringSpeakers = .both
+        measuringPart = part
+        phase = .measuring(0)
+        defer { phase = .idle; measuringPart = nil }
+        guard let result = await sweepOnce(output: output, input: input, channel: channel, speakers: .both) else { return }
+        guard let impulse = result.impulse else {
+            lastMessage = String(localized: "The measurement failed. Check that the microphone hears the speakers.")
+            return
+        }
+        subCheck[part] = SubCheckRun(impulse: impulse, peakDB: result.peakDB, snrDB: result.snrDB)
+        lastMessage = Self.resultMessage(peakDB: result.peakDB, snrDB: result.snrDB, subCheck: true)
+    }
+
     var isMeasuring: Bool {
         if case .measuring = phase { return true }
         return false
@@ -97,6 +162,7 @@ final class RoomMeasurementService {
     /// What the measurement in progress plays right now.
     var nowPlaying: LocalizedStringResource? {
         guard isMeasuring else { return nil }
+        if let measuringPart { return measuringPart.title }
         switch measuringSpeakers {
         case .left: return "Left speaker"
         case .right: return "Right speaker"
@@ -222,6 +288,25 @@ final class RoomMeasurementService {
             await measureStereo(output: output, input: input, channel: channel)
             return
         }
+        guard let result = await sweepOnce(output: output, input: input, channel: channel, speakers: speakers) else { return }
+        guard let response = result.response else {
+            lastMessage = String(localized: "The measurement failed. Check that the microphone hears the speakers.")
+            return
+        }
+        measurements.append(Measurement(speakers: speakers, response: response, peakDB: result.peakDB, snrDB: result.snrDB,
+                                        position: nextPosition, impulse: result.impulse))
+        lastMessage = Self.resultMessage(peakDB: result.peakDB, snrDB: result.snrDB)
+    }
+
+    private struct SweepResult {
+        var response: FrequencyResponse?
+        var impulse: RoomImpulse?
+        var peakDB: Double
+        var snrDB: Double
+    }
+
+    /// One sweep on `speakers` (not `.stereo`), analysed. Nil, with `lastMessage` set, when the run failed.
+    private func sweepOnce(output: AudioDevice, input: AudioDevice, channel: Int, speakers: Speakers) async -> SweepResult? {
         do {
             let total = Self.preRoll + Self.sweepSeconds + Self.tail
             let (recording, inputRate, outputRate) = try await run(output: output, input: input, channel: channel, seconds: total) { rate, micRate in
@@ -234,13 +319,16 @@ final class RoomMeasurementService {
             phase = .analyzing
             let sweepRate = inputRate
             let calibration = calibration
-            let result = await Task.detached(priority: .userInitiated) { () -> (FrequencyResponse?, Double, Double) in
+            return await Task.detached(priority: .userInitiated) { () -> SweepResult in
                 // The same sweep range as the one played, at the microphone's rate.
                 let end = SineSweep.endFrequency(playbackRate: outputRate, recordingRate: sweepRate)
                 let reference = SineSweep(sampleRate: sweepRate, duration: Self.sweepSeconds, endFrequency: end)
                 let ir = reference.impulseResponse(from: recording)
                 var fr = RoomResponse.frequencyResponse(impulse: ir, sampleRate: sweepRate)
                 if let cal = calibration, let measured = fr { fr = RoomResponse.applyCalibration(measured, calibration: cal) }
+                // Where a sound with no delay would peak: the sweep starts after the pre-roll.
+                let zero = Int(Self.preRoll * sweepRate) + reference.signal.count - 1
+                let impulse = RoomImpulse.segment(of: ir, sampleRate: sweepRate, zero: zero)
                 let peak = Double(recording.map(abs).max() ?? 0)
                 let noiseCount = max(1, Int(Self.preRoll * 0.8 * sweepRate))
                 let noise = recording.prefix(noiseCount)
@@ -249,17 +337,11 @@ final class RoomMeasurementService {
                     sqrt(c.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(c.count, 1)))
                 }
                 let snr = 20 * log10(max(rms(sweepPart), 1e-9) / max(rms(noise), 1e-9))
-                return (fr, 20 * log10(max(peak, 1e-9)), snr)
+                return SweepResult(response: fr, impulse: impulse, peakDB: 20 * log10(max(peak, 1e-9)), snrDB: snr)
             }.value
-
-            guard let response = result.0 else {
-                lastMessage = String(localized: "The measurement failed. Check that the microphone hears the speakers.")
-                return
-            }
-            measurements.append(Measurement(speakers: speakers, response: response, peakDB: result.1, snrDB: result.2, position: nextPosition))
-            lastMessage = Self.resultMessage(peakDB: result.1, snrDB: result.2)
         } catch {
             lastMessage = error.localizedDescription
+            return nil
         }
     }
 
@@ -290,21 +372,24 @@ final class RoomMeasurementService {
             let snr = min(a.snrLeftDB, a.snrRightDB)
             measurements.append(Measurement(speakers: .stereo, response: both, left: a.left, right: a.right,
                                             arrivalDifference: a.arrivalDifference, oppositePolarity: a.oppositePolarity,
-                                            peakDB: a.peakDB, snrDB: snr, position: nextPosition))
+                                            peakDB: a.peakDB, snrDB: snr, position: nextPosition,
+                                            leftImpulse: a.leftImpulse, rightImpulse: a.rightImpulse))
             lastMessage = Self.resultMessage(peakDB: a.peakDB, snrDB: snr)
         } catch {
             lastMessage = error.localizedDescription
         }
     }
 
-    private static func resultMessage(peakDB: Double, snrDB: Double) -> String {
+    private static func resultMessage(peakDB: Double, snrDB: Double, subCheck: Bool = false) -> String {
         if peakDB > -1 {
             return String(localized: "The microphone clipped during the sweep. Lower the volume and measure again.")
         }
         if snrDB < 20 {
             return String(localized: "The room is noisy or the level is low. The result may be unreliable.")
         }
-        return String(localized: "Measured. Move the microphone a little and measure again to average several positions.")
+        return subCheck
+            ? String(localized: "Measured. Keep the microphone where it is for the other parts of the check.")
+            : String(localized: "Measured. Move the microphone a little and measure again to average several positions.")
     }
 
     // MARK: - Multichannel speakers
@@ -761,9 +846,26 @@ final class RoomMeasurementService {
             let both = RoomResponse.average([left, right]) ?? left
             // Fixed times, so snapshots come out the same on every run.
             let date = Calendar.current.date(bySettingHour: 9, minute: 41 + 2 * i, second: 0, of: Date()) ?? Date()
-            return Measurement(date: date, speakers: .stereo, response: both, left: left, right: right,
-                               arrivalDifference: 0.00011, oppositePolarity: false, peakDB: spot.peak, snrDB: spot.snr, position: i)
+            var m = Measurement(date: date, speakers: .stereo, response: both, left: left, right: right,
+                                arrivalDifference: 0.00011, oppositePolarity: false, peakDB: spot.peak, snrDB: spot.snr, position: i)
+            if i == 0 {
+                // The listening spot: a ringing 47 Hz mode, a desk and a side-wall reflection.
+                let modes = [SyntheticRoom.Mode(frequency: 47, decayTime: 0.52, amplitude: 0.004),
+                             SyntheticRoom.Mode(frequency: 176, decayTime: 0.36, amplitude: 0.002)]
+                m.leftImpulse = SyntheticRoom.impulse(rt60: 0.28, modes: modes, reflections: [(0.0012, 0.55), (0.0043, 0.34), (0.0112, 0.15)], seed: 11)
+                m.rightImpulse = SyntheticRoom.impulse(rt60: 0.28, modes: modes, reflections: [(0.0014, 0.5), (0.0061, 0.28), (0.0112, 0.15)], seed: 12)
+            }
+            return m
         }
+        // The subwoofer check: the subwoofer about 5 ms late, so the two cancel around the crossover.
+        let mode = [SyntheticRoom.Mode(frequency: 47, decayTime: 0.5, amplitude: 0.003)]
+        let sub = SyntheticRoom.impulse(modes: mode, tailLevel: 0.01, lowPass: 85, delay: 0.008, seed: 21)
+        let mains = SyntheticRoom.impulse(tailLevel: 0.01, highPass: 85, seed: 22)
+        let together = RoomImpulse(samples: zip(sub.samples, mains.samples).map(+), sampleRate: sub.sampleRate, startTime: sub.startTime)
+        let date = Calendar.current.date(bySettingHour: 9, minute: 55, second: 0, of: Date()) ?? Date()
+        subCheck = [.subwoofer: SubCheckRun(date: date, impulse: sub, peakDB: -16, snrDB: 49),
+                    .speakers: SubCheckRun(date: date, impulse: mains, peakDB: -15, snrDB: 51),
+                    .together: SubCheckRun(date: date, impulse: together, peakDB: -13, snrDB: 52)]
     }
 
     /// Paul Kellet's economy pink noise filter.
