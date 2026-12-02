@@ -647,3 +647,35 @@
 "Check for updates automatically" = "自动检查更新";
 "Check Now" = "立即检查";
 "Tapline looks for a new version once a day and asks before installing it. Your settings, presets and audio permission are kept." = "Tapline 每天检查一次新版本，安装前会先询问你。你的设置、预设和音频权限都会保留。";
+
+/* ABX blind test */
+"Blind Test (ABX)" = "盲听测试（ABX）";
+"Blind Test (ABX)…" = "盲听测试（ABX）…";
+"Blind test (ABX): check whether you can really hear the difference between two EQ settings" = "盲听测试（ABX）：检验你是否真的能听出两种 EQ 设置的区别";
+"Can you really hear the difference? X is A or B at random on each trial. Switch between A, B and X as often as you like while music plays, then say which one X is." = "你真的能听出区别吗？每一轮 X 随机是 A 或 B。播放音乐时可以在 A、B 和 X 之间随意切换，然后判断 X 是哪一个。";
+"Turn Tapline on and play some music to hear the test." = "请打开 Tapline 并播放音乐，才能听到测试内容。";
+"A" = "A";
+"B" = "B";
+"Trials" = "轮数";
+"More trials tell a small difference from luck more reliably." = "轮数越多，越能把细微的区别和运气分开。";
+"You need %lld of %lld right to show that you can hear a difference." = "%2$lld 轮中答对 %1$lld 轮，才能说明你听得出区别。";
+"Both are played at the same loudness: the louder one is turned down, so a level difference cannot give X away." = "两者以相同响度播放：较响的一方会被调低，所以音量差异不会暴露 X 的身份。";
+"A and B are the same." = "A 和 B 是一样的。";
+"Start Test" = "开始测试";
+"Current EQ" = "当前 EQ";
+"Current EQ (%@)" = "当前 EQ（%@）";
+"EQ off (original sound)" = "关闭 EQ（原声）";
+"Other A/B slot" = "另一个 A/B 槽位";
+"Trial %lld of %lld" = "第 %1$lld 轮，共 %2$lld 轮";
+"Listen" = "试听";
+"Which one is X?" = "X 是哪一个？";
+"X is A" = "X 是 A";
+"X is B" = "X 是 B";
+"Keys: A, B and X switch; 1 and 2 answer." = "按键：A、B、X 切换；1 和 2 作答。";
+"Stop Test" = "停止测试";
+"%lld of %lld correct" = "%2$lld 轮中答对 %1$lld 轮";
+"Chance of doing at least this well by guessing: %@" = "纯靠猜测达到这个成绩或更好的概率：%@";
+"You can hear it: a score this good is very unlikely by luck (less than 1 in 20)." = "你听得出来：靠运气得到这么好的成绩可能性很小（不到二十分之一）。";
+"Not shown: a score like this can easily happen by guessing. There may be no audible difference, or it is too small to hear reliably." = "未能证明：这样的成绩靠猜也很容易得到。可能没有可听见的区别，或者区别太小，无法稳定分辨。";
+"Test Again" = "再测一次";
+"Done" = "完成";

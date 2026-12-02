@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Blind test (ABX)**: check whether you can really hear the difference between two EQ settings. Click the new button next to **A/B** on the EQ page and pick what to compare: your current EQ, the EQ switched off, the other A/B slot or any preset. On each trial X is A or B at random; switch between A, B and X while your music plays, then answer "X is A" or "X is B". Both are played at the same loudness, so a level difference cannot give X away. After 10 trials (or 5 to 25) Tapline shows your score, the chance of doing that well by guessing, and whether you can hear it (less than a 1 in 20 chance by luck). Your EQ settings stay as they were.
+
 ## [0.7.0] - 2026-11-03
 
 ### Added
