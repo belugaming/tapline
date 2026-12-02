@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Presets on all your Macs**: turn on **Settings → Presets Folder → Keep presets in a folder** to keep each preset as a file in iCloud Drive (in a Tapline folder), or in any folder you choose, such as Dropbox. Use the same folder on your other Macs and the presets you save, rename or delete on one show up on the others. Your current presets are copied into the folder, and stay on this Mac if you turn the option off again. If a preset was changed on two Macs at once, the later change wins and the other is kept as a "(conflict)" copy, so nothing is lost. "Reset Everything" leaves the folder alone.
+
 ## [0.7.0] - 2026-11-03
 
 ### Added

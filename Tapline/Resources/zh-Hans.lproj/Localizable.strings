@@ -647,3 +647,20 @@
 "Check for updates automatically" = "自动检查更新";
 "Check Now" = "立即检查";
 "Tapline looks for a new version once a day and asks before installing it. Your settings, presets and audio permission are kept." = "Tapline 每天检查一次新版本，安装前会先询问你。你的设置、预设和音频权限都会保留。";
+
+/* Presets folder (iCloud Drive, Dropbox…) */
+"Presets Folder" = "预设文件夹";
+"Share your presets with your other Macs through iCloud Drive or another synced folder." = "通过 iCloud 云盘或其他同步文件夹，在你的多台 Mac 之间共享预设。";
+"Keep presets in a folder" = "把预设保存在文件夹中";
+"Choose…" = "选择…";
+"Show in Finder" = "在访达中显示";
+"Syncing…" = "正在同步…";
+"Up to date · %lld presets" = "已是最新 · %lld 个预设";
+"Waiting for %lld files to download" = "正在等待 %lld 个文件下载";
+"Changed on two Macs at once: kept both, see “%@”." = "两台 Mac 同时改动了同一个预设：两个版本都已保留，见“%@”。";
+"Each preset is a file in this folder. Turning this on copies your presets into it and adds the ones already there; your other Macs do the same when they use the same folder. A preset changed on two Macs at once keeps the later change and saves the other as a \"(conflict)\" copy. Turning it off keeps your presets on this Mac." = "每个预设都是这个文件夹里的一个文件。开启后，Tapline 会把你的预设复制进去，并添加文件夹里已有的预设；其他 Mac 使用同一个文件夹时也会这样做。如果两台 Mac 同时改动了同一个预设，保留较晚的改动，另一个另存为“（冲突）”副本。关闭后，预设仍保留在这台 Mac 上。";
+"%@ (conflict)" = "%@（冲突）";
+"The folder %@ is not available." = "文件夹 %@ 不可用。";
+"Use Folder" = "使用此文件夹";
+"Choose a folder for your presets, for example in iCloud Drive or Dropbox." = "为预设选择一个文件夹，例如 iCloud 云盘或 Dropbox 中的文件夹。";
+"iCloud Drive" = "iCloud 云盘";
