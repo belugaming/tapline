@@ -1,0 +1,12 @@
+/* Siri and Spotlight phrases for Tapline's App Shortcuts (see TaplineIntents.swift). */
+"Turn off ${applicationName} EQ" = "关闭 ${applicationName} 的 EQ";
+"Turn off the EQ in ${applicationName}" = "在 ${applicationName} 中关闭 EQ";
+"Turn on ${applicationName} EQ" = "开启 ${applicationName} 的 EQ";
+"Turn on the EQ in ${applicationName}" = "在 ${applicationName} 中开启 EQ";
+"Toggle ${applicationName} EQ" = "切换 ${applicationName} 的 EQ";
+"Bypass ${applicationName}" = "旁通 ${applicationName}";
+"Apply ${preset} in ${applicationName}" = "在 ${applicationName} 中应用 ${preset}";
+"Switch ${applicationName} to ${preset}" = "把 ${applicationName} 切换到 ${preset}";
+"Apply a ${applicationName} preset" = "应用 ${applicationName} 预设";
+"Which ${applicationName} preset is on" = "${applicationName} 现在用的是哪个预设";
+"What is the current ${applicationName} preset" = "${applicationName} 当前的预设是什么";

@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Shortcuts and Siri**: Tapline's actions are now in the Shortcuts app: turn the EQ or all of Tapline on or off, apply a preset, get the current preset, set the output gain, and switch room correction, crossfeed, Virtual Speakers or Listen as. Use them in automations, for example "When Logic Pro opens, turn the EQ off", or ask Siri "Turn off Tapline EQ" or "Apply Warm in Tapline". They act on the running Tapline and the current output.
+
 ## [0.7.0] - 2026-11-03
 
 ### Added
