@@ -79,6 +79,8 @@ struct RoomPage: View {
                         measureCard.id("measure")
                         checkCard.id("check")
                         correctionCard.id("correct")
+                        RoomAcousticsCard().id("acoustics")
+                        SubwooferCheckCard(input: input, inputChannel: inputChannel).id("subwoofer")
                     }
                 }
                 .padding(20)

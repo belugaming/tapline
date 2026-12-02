@@ -333,6 +333,11 @@ private let rmeSample = """
         #expect(abs(a.right.level(at: 75) - refR + 5) < 1, "right dip \(a.right.level(at: 75) - refR)")
         #expect(abs(refR - refL - 1.5) < 0.2)
         #expect(a.snrLeftDB > 40 && a.snrRightDB > 40)
+        // The impulse responses are kept, timed from when each sweep was sent (latency 120 ms).
+        let left = try #require(a.leftImpulse), right = try #require(a.rightImpulse)
+        #expect(abs(right.peakTime - left.peakTime - 7 / sr) < 1.5 / sr)
+        #expect(abs(left.peakTime - 0.12 - 96 / sr) < 0.002, "left peak \(left.peakTime)")
+        #expect(left.samples.count == Int(1.3 * sr))
     }
 
     @Test func noticesOppositePolarity() throws {
