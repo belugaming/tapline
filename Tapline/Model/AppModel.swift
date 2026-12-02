@@ -31,7 +31,10 @@ final class AppModel {
     private(set) var powerOn: Bool
     private(set) var profiles: [String: DSPSettings] = [:]
     private(set) var appSettings: [String: AppAudioSettings] = [:]
-    private(set) var userPresets: [EQPreset] = []
+    private(set) var userPresets: [EQPreset] = [] {
+        // Siri phrases name presets (see TaplineIntents).
+        didSet { if userPresets.map(\.name) != oldValue.map(\.name) { IntentTarget.presetsChanged() } }
+    }
     private(set) var compareSlot: CompareSlot = .a
     private(set) var canUndo = false
     private(set) var canRedo = false
