@@ -54,6 +54,9 @@ sealed class AppModel
     // Virtual Speakers' impulse-response files written this session, by set and rate (null: failed).
     private readonly Dictionary<string, ApoConfig.SpeakerFiles?> speakerFiles = [];
     private bool speakerFilesTidied;
+    // The convolution filter's files written this session, by filter and rate (null: failed).
+    private readonly Dictionary<string, ApoConfig.FilterFiles?> filterFiles = [];
+    private bool filterFilesTidied;
     // Linear phase: by device, the FIR files the configuration refers to (null: they could not be
     // written) and the curve they were made for; the curves still to be made; their debounce.
     private readonly Dictionary<string, (LinearPhaseFiles.Spec Spec, ApoConfig.FirFiles? Files)> firFiles = [];
@@ -67,6 +70,7 @@ sealed class AppModel
         state = StateStore.Load();
         Prefs = new Prefs(state, ScheduleSave);
         Speakers = new VirtualSpeakerLibrary(state.VirtualSpeakerSets, ScheduleSave);
+        Filters = new ConvolutionLibrary(state.ConvolutionFilters, ScheduleSave);
         Devices = new DeviceCenter(dispatcher);
         AutoEq = new AutoEqService(Path.Combine(AppPaths.Cache, "autoeq"));
         Squig = new SquigService(Path.Combine(AppPaths.Cache, "squig"));
@@ -110,6 +114,10 @@ sealed class AppModel
     public VirtualSpeakerLibrary Speakers { get; }
     /// Why the chosen Virtual Speakers set could not be loaded or written.
     public string? VirtualSpeakersProblem { get; private set; }
+    /// The FIR filters imported for the convolution filter.
+    public ConvolutionLibrary Filters { get; }
+    /// Why the chosen convolution filter could not be loaded or written.
+    public string? ConvolutionProblem { get; private set; }
     /// Why the linear-phase EQ's files could not be written.
     public string? LinearPhaseProblem { get; private set; }
 
@@ -173,6 +181,7 @@ sealed class AppModel
     {
         Devices.Refresh();
         speakerFiles.Clear();
+        filterFiles.Clear();
         firFiles.Clear();
         WriteConfig();
         NotifyChanged();
@@ -235,12 +244,14 @@ sealed class AppModel
                                                 channels, rate, p.Value,
                                                 ApoConfig.ProcessesPerSpeaker(channels, layout) ? null : SpeakerFilesFor(p.Value, channels, rate),
                                                 p.Key == current?.Id ? simulated : null, layout,
-                                                ApoConfig.ProcessesPerSpeaker(channels, layout) ? null : FirFilesFor(p.Key, p.Value, channels, rate));
+                                                ApoConfig.ProcessesPerSpeaker(channels, layout) ? null : FirFilesFor(p.Key, p.Value, channels, rate),
+                                                ApoConfig.ProcessesPerSpeaker(channels, layout) ? null : FilterFilesFor(p.Value, rate));
                 })
                 .Where(d => !string.Equals(d.Guid, bypassDeviceGuid, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             EqualizerApo.Write(ApoConfig.Build(state.PowerOn, devices, state.LevelMatchedBypass));
             TidySpeakerFiles(devices);
+            TidyFilterFiles(devices);
             LastError = null;
             Status = ComputeStatus();
         }
@@ -317,6 +328,53 @@ sealed class AppModel
             VirtualSpeakersProblem = L.F("Could not load %@: %@", set.Name, VirtualSpeakerLibrary.Message(e));
         }
         return speakerFiles[key];
+    }
+
+    /// The convolution filter's files for a device, written to Equalizer APO's config folder the first
+    /// time a filter is used at a sample rate in this session (its convolver does not resample). Null
+    /// when the effect is off, no filter is chosen, or the files could not be made.
+    private ApoConfig.FilterFiles? FilterFilesFor(DspSettings settings, double sampleRate)
+    {
+        var fx = settings.Effects;
+        if (!state.PowerOn || !fx.ConvolutionEnabled || EqualizerApo.ConfigPath is not string config) return null;
+        if (Filters.Resolve(fx.Convolution) is not { } info) return null;
+        var key = ConvolutionFilterFiles.Stem(info.Id, sampleRate);
+        if (filterFiles.TryGetValue(key, out var known)) return known;
+        try
+        {
+            var files = ConvolutionFilterFiles.Build(Filters.Load(info), info.Id, sampleRate);
+            var folder = Path.Combine(config, ConvolutionFilterFiles.Folder);
+            Directory.CreateDirectory(folder);
+            foreach (var f in files) File.WriteAllBytes(Path.Combine(folder, f.Name), f.Data);
+            filterFiles[key] = ConvolutionFilterFiles.Reference(files);
+            ConvolutionProblem = null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or WavFormatException or ConvolutionImportException)
+        {
+            // Remembered, so it is not retried on every configuration write (Recheck retries).
+            filterFiles[key] = null;
+            ConvolutionProblem = L.F("Could not load %@: %@", info.Name, ConvolutionLibrary.Message(e));
+        }
+        return filterFiles[key];
+    }
+
+    /// Once per session, after the first write: deletes filter files no device uses any more.
+    private void TidyFilterFiles(IEnumerable<ApoConfig.Device> devices)
+    {
+        if (filterFilesTidied || EqualizerApo.ConfigPath is not string config) return;
+        filterFilesTidied = true;
+        var folder = Path.Combine(config, ConvolutionFilterFiles.Folder);
+        if (!Directory.Exists(folder)) return;
+        var used = devices.Select(d => d.Filter).OfType<ApoConfig.FilterFiles>()
+            .SelectMany(f => new[] { f.Left, f.Right }).OfType<string>()
+            .Select(f => Path.GetFileName(f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Directory.EnumerateFiles(folder, "*.wav"))
+        {
+            if (used.Contains(Path.GetFileName(file))) continue;
+            try { File.Delete(file); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        foreach (var key in filterFiles.Where(p => p.Value is { } f && !used.Contains(Path.GetFileName(f.Left))).Select(p => p.Key).ToList())
+            filterFiles.Remove(key);
     }
 
     /// Once per session, after the first write: deletes impulse-response files no device uses any more.
@@ -775,6 +833,33 @@ sealed class AppModel
         Speakers.Remove(id);
         if (Settings.Effects.VirtualSpeakers == id)
             Mutate(s => s.Effects = s.Effects with { VirtualSpeakers = EffectsSettings.DefaultVirtualSpeakers });
+        else
+            ScheduleConfig();
+        NotifyChanged();
+    }
+
+    // MARK: - Convolution filter
+
+    public void SetConvolution(bool on) => Mutate(s => s.Effects = s.Effects with { ConvolutionEnabled = on });
+
+    public void ChooseConvolution(string id) => Mutate(s => s.Effects = s.Effects with { Convolution = id });
+
+    /// The filter chosen on the current device; null for none (or one that was removed).
+    public ConvolutionFilterInfo? CurrentConvolution => Filters.Resolve(Settings.Effects.Convolution);
+
+    /// Imports a FIR filter (one mono or stereo WAV file, or two mono ones) and switches the
+    /// convolution filter on with it.
+    public void ImportConvolution(IReadOnlyList<string> paths)
+    {
+        var info = Filters.Import(paths);
+        Mutate(s => s.Effects = s.Effects with { Convolution = info.Id, ConvolutionEnabled = true });
+    }
+
+    public void RemoveConvolution(string id)
+    {
+        Filters.Remove(id);
+        if (Settings.Effects.Convolution == id)
+            Mutate(s => s.Effects = s.Effects with { Convolution = "", ConvolutionEnabled = false });
         else
             ScheduleConfig();
         NotifyChanged();

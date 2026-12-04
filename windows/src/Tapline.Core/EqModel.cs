@@ -136,6 +136,10 @@ public record struct EffectsSettings
     public bool VirtualSpeakersEnabled { get; set; } = false;
     /// <summary>The impulse responses: a built-in set's id or an imported set's.</summary>
     public string VirtualSpeakers { get; set; } = DefaultVirtualSpeakers;
+    /// <summary>Convolves the output with a FIR filter from a WAV file, after the EQ. Stereo outputs only.</summary>
+    public bool ConvolutionEnabled { get; set; } = false;
+    /// <summary>The imported filter's id; empty: none chosen.</summary>
+    public string Convolution { get; set; } = "";
     public bool LimiterEnabled { get; set; } = true;
     [JsonPropertyName("limiterCeilingDB")]
     public double LimiterCeilingDb { get; set; } = -0.3;

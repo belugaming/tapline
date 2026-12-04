@@ -701,4 +701,103 @@ public class ApoConfigTests
         s.FilterPhase = FilterPhase.Minimum;
         Assert.Equal(minimum, BuildLinear(s, reference));
     }
+
+    // MARK: - Convolution filter
+
+    /// <summary>The files Tapline writes for a filter, and their samples as Equalizer APO reads them.</summary>
+    private static (ApoConfig.FilterFiles Reference, Dictionary<string, float[]> Samples) FilterFiles(ConvolutionFilter filter, string id = "filter")
+    {
+        var files = ConvolutionFilterFiles.Build(filter, id, SampleRate);
+        var samples = files.ToDictionary(f => ConvolutionFilterFiles.Folder + @"\" + f.Name, f =>
+        {
+            var wav = WavFile.Parse(f.Data);
+            Assert.Equal(SampleRate, wav.SampleRate);
+            Assert.Single(wav.Channels);
+            return wav.Channels[0];
+        });
+        return (ConvolutionFilterFiles.Reference(files), samples);
+    }
+
+    private static DspSettings WithFilter(DspSettings s, bool on = true)
+    {
+        s.Effects = s.Effects with { ConvolutionEnabled = on, Convolution = "filter" };
+        return s;
+    }
+
+    [Fact]
+    public void AStereoFilterConvolvesEachChannelAfterTheEq()
+    {
+        var irs = TestSpeakers(400);
+        var filter = new ConvolutionFilter(SampleRate, irs.Responses[0], irs.Responses[3]);
+        var (reference, samples) = FilterFiles(filter);
+        var s = WithFilter(DspSettings.Flat);
+        s.Bands = [new EqBand(FilterType.Peak, 1000, 6, 1)];
+        s.AutoPreamp = false;
+        s.Effects = s.Effects with { OutputGainDb = -3 };
+        var config = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 2, SampleRate, s, Filter: reference)]);
+        Assert.Contains(@"Convolution: Tapline\Convolution\filter-48000-L.wav", config);
+        Assert.Contains(@"Convolution: Tapline\Convolution\filter-48000-R.wav", config);
+        var plain = Build(s);
+        var prepared = filter.Prepared(SampleRate);
+        foreach (var f in new[] { 50.0, 440, 1000, 5000, 15000 })
+        {
+            var t = Interpret(config, f, files: samples);
+            var eq = Interpret(plain, f);
+            Assert.True(Close(t.LL, eq.LL * Dft(prepared.Left, f)), $"{f} Hz");
+            Assert.True(Close(t.RR, eq.RR * Dft(prepared.Right!, f)), $"{f} Hz");
+            Assert.True(t.LR.Magnitude < 1e-9 && t.RL.Magnitude < 1e-9);
+        }
+    }
+
+    [Fact]
+    public void AMonoFilterPlaysOnBothChannelsAndLeavesTheOthersAlone()
+    {
+        var filter = new ConvolutionFilter(SampleRate, TestSpeakers(300).Responses[1]);
+        var (reference, samples) = FilterFiles(filter);
+        var s = WithFilter(DspSettings.Flat);
+        var stereo = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 2, SampleRate, s, Filter: reference)]);
+        var h = Dft(filter.Prepared(SampleRate).Left, 2000);
+        var t = Interpret(stereo, 2000, files: samples);
+        Assert.True(Close(t.LL, h) && Close(t.RR, h));
+        // An interface's further channels pass by.
+        var six = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 6, SampleRate, s, Filter: reference)]);
+        Assert.Contains("Channel: 1 2", six);
+        Interpret(six, 1000, channels: 6, files: samples);
+        // A mono output gets it too.
+        var mono = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 1, SampleRate, s, Filter: reference)]);
+        Assert.Contains("Convolution:", mono);
+    }
+
+    [Fact]
+    public void TheFilterPlaysWhenTheEqIsBypassedAndOnlyWhenOn()
+    {
+        var filter = new ConvolutionFilter(SampleRate, [0.5f]);
+        var (reference, _) = FilterFiles(filter);
+        var s = WithFilter(DspSettings.Flat);
+        s.EqEnabled = false;
+        Assert.Contains("Convolution:", ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 2, SampleRate, s, Filter: reference)]));
+        Assert.DoesNotContain("Convolution:", ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 2, SampleRate, WithFilter(DspSettings.Flat, on: false), Filter: reference)]));
+        // Without its files (they could not be written) the device plays without it.
+        Assert.DoesNotContain("Convolution:", Build(WithFilter(DspSettings.Flat)));
+        // On a surround speaker layout it stays off, as on macOS.
+        var layout = SpeakerLayout.Standard(6)!;
+        var surround = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 6, SampleRate, WithFilter(DspSettings.Flat), Layout: layout, Filter: reference)]);
+        Assert.DoesNotContain("Convolution:", surround);
+    }
+
+    [Fact]
+    public void TheFilterComesBeforeTheOtherEffects()
+    {
+        var filter = new ConvolutionFilter(SampleRate, TestSpeakers(200).Responses[0]);
+        var (reference, samples) = FilterFiles(filter);
+        var s = WithFilter(DspSettings.Flat);
+        s.Effects = s.Effects with { SwapChannels = true, Balance = 0.5 };
+        var config = ApoConfig.Build(true, [new ApoConfig.Device("{x}", "Test", 2, SampleRate, s, Filter: reference)]);
+        Assert.True(config.IndexOf("Convolution:", StringComparison.Ordinal) < config.IndexOf("Copy:", StringComparison.Ordinal));
+        var h = Dft(filter.Prepared(SampleRate).Left, 1000);
+        var t = Interpret(config, 1000, files: samples);
+        // Swapped, then the balance cuts the left side by half.
+        Assert.True(Close(t.LR, h * 0.5) && Close(t.RL, h));
+    }
+
 }

@@ -17,6 +17,8 @@ sealed class PersistedState
     public List<EqPreset> UserPresets { get; set; } = [];
     /// Imported Virtual Speakers sets (the files are in %APPDATA%\Tapline\VirtualSpeakers).
     public List<VirtualSpeakerSet> VirtualSpeakerSets { get; set; } = [];
+    /// Imported convolution filters (the files are in %APPDATA%\Tapline\Convolution).
+    public List<ConvolutionFilterInfo> ConvolutionFilters { get; set; } = [];
     public bool GlobalShortcuts { get; set; } = true;
     public double AnalyzerTilt { get; set; } = 3;
     public bool CloseToTray { get; set; } = true;

@@ -37,6 +37,7 @@ sealed class EffectsPage : PageBase
             amount);
 
         var speakers = VirtualSpeakersCard();
+        var convolution = ConvolutionCard();
 
         var grid = new AdaptiveGrid { MinItemWidth = 380, Spacing = 16 };
         grid.Children.Add(output);
@@ -44,6 +45,7 @@ sealed class EffectsPage : PageBase
         grid.Children.Add(width);
         grid.Children.Add(crossfeed);
         grid.Children.Add(speakers);
+        grid.Children.Add(convolution);
 
         var reset = Ui.Button(L.T("Reset Effects"), () => Model.Mutate(s => s.Effects = new EffectsSettings())).Right();
         var speakerSetup = Scope.Dynamic(() => (Model.IsSurroundOutput ? Model.CurrentLayout : null, Model.CurrentOutput?.Name), inner =>
@@ -108,6 +110,81 @@ sealed class EffectsPage : PageBase
             Scope.Text(() => Detail(Model.CurrentVirtualSpeakers), 11.5, null, Theme.Secondary, wrap: true),
             Ui.HStack(10, remove, Ui.Spacer(), Ui.Link(L.T("Where to find HRIR files"), "https://github.com/belugaming/tapline#virtual-speakers")),
             problem);
+    }
+
+    private string? filterImportMessage;
+
+    /// The convolution filter: a FIR from a WAV file, on Equalizer APO's convolver after the EQ.
+    private FrameworkElement ConvolutionCard()
+    {
+        var picker = Scope.Combo(() => Model.Filters.Filters, f => f.Name, () => Model.CurrentConvolution, f =>
+        {
+            filterImportMessage = null;
+            Model.ChooseConvolution(f.Id);
+        }, 240);
+        Scope.Bind(picker, p => p.IsEnabled = Model.Filters.Filters.Count > 0);
+        var enabled = Scope.Bind(Scope.LabeledSwitch(L.T("Enabled"), () => Model.Settings.Effects.ConvolutionEnabled && Model.CurrentConvolution != null, Model.SetConvolution), e =>
+        {
+            e.IsEnabled = Model.CurrentConvolution != null && !Model.IsSurroundOutput;
+            e.Opacity = e.IsEnabled ? 1 : 0.45;
+        });
+        var import = Ui.Button(L.T("Import…"), ImportFilter, Glyphs.Import,
+            tip: L.T("A mono WAV file (played on both channels), a stereo file (left and right), or two mono files (left and right)"));
+        var details = Scope.Dynamic(() => (Model.CurrentConvolution, Model.IsSurroundOutput), inner =>
+        {
+            var current = Model.CurrentConvolution;
+            var parts = new List<UIElement>
+            {
+                Ui.Caption(current == null
+                    ? L.T("Import a filter as a WAV file: mono for both channels, stereo for left and right, or two mono files named like “… L” and “… R”. Tapline converts it to the output's sample rate.")
+                    : FilterDetail(current)),
+            };
+            if (current is { PeakGainDb: > 0.05 })
+                parts.Add(Ui.Caption(L.F("This filter boosts some frequencies by up to %@. Equalizer APO has no limiter: lower Output Gain by as much so loud music cannot clip.", Format.Gain(current.PeakGainDb))));
+            if (current != null)
+                parts.Add(Ui.Button(L.F("Remove “%@”", current.Name), () => Model.RemoveConvolution(current.Id)).Left());
+            if (Model.IsSurroundOutput)
+                parts.Add(Ui.Caption(L.T("The filter covers a stereo pair and stays off on this speaker layout.")));
+            return Ui.VStack(8, [.. parts]);
+        });
+        var problem = Scope.Bind(Ui.Caption(""), t =>
+        {
+            var text = filterImportMessage ?? (Model.Settings.Effects.ConvolutionEnabled ? Model.ConvolutionProblem : null);
+            t.Text = text ?? "";
+            t.Foreground = Theme.Warning;
+            t.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+        });
+        return Ui.Card(L.T("Convolution Filter"), L.T("Plays everything through a FIR filter from a WAV file: a room or headphone correction made in REW, rePhase, DRC-FIR or another tool. It comes after the EQ."), Glyphs.Audio,
+            enabled,
+            Ui.HStack(10, Ui.Text(L.T("Filter")), picker, Ui.Spacer(), import),
+            details,
+            problem);
+    }
+
+    private static string FilterDetail(ConvolutionFilterInfo filter)
+    {
+        var channels = filter.IsStereo ? L.T("Stereo (left and right)") : L.T("Mono (both channels)");
+        var rate = Printf.Format("%g kHz", [filter.SampleRate / 1000]);
+        var taps = L.F("%@ taps", filter.Length.ToString("N0", System.Globalization.CultureInfo.InvariantCulture));
+        // Equalizer APO's convolver adds no delay of its own: only the filter's.
+        var latency = Printf.Format(L.T("%.0f ms latency"), [filter.DelaySeconds * 1000]);
+        return $"{channels} · {rate} · {taps} · {latency}";
+    }
+
+    private void ImportFilter()
+    {
+        var paths = Dialogs.OpenFiles(L.T("WAV files") + " (*.wav)|*.wav");
+        if (paths.Count == 0) return;
+        try
+        {
+            Model.ImportConvolution(paths);
+            filterImportMessage = null;
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or WavFormatException or ConvolutionImportException)
+        {
+            filterImportMessage = ConvolutionLibrary.Message(e);
+        }
+        Scope.Refresh();
     }
 
     private static string Detail(VirtualSpeakerSet set)

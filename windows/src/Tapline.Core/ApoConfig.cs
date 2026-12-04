@@ -14,13 +14,14 @@ namespace Tapline.Core;
 /// compares sound rather than level. A "Listen as" simulation follows the EQ, as on macOS: its
 /// make-up gain and filters, and its stereo width folded into the width matrix. In linear phase
 /// the EQ (bands, tone controls and preamp) is one FIR per channel for Equalizer APO's convolver,
-/// and the bypassed sound is delayed by as much, so that switching never jumps in time.
+/// and the bypassed sound is delayed by as much, so that switching never jumps in time. The
+/// convolution filter (a FIR from a WAV file) follows the EQ, also on its convolver.
 ///
 /// A multichannel speaker output (5.1 … 7.1.4, see <see cref="ProcessesPerSpeaker"/>) gets the macOS
 /// kernel's multichannel processing instead, channel by channel: the EQ on every speaker (or the
 /// front pair only), without its boosts above 120 Hz on LFE channels; swap, width and balance on
-/// the front pair; no headphone effects (crossfeed, Virtual Speakers, "Listen as") and no linear
-/// phase; the output gain on every speaker; then each speaker's room correction, trim and delay.
+/// the front pair; no headphone effects (crossfeed, Virtual Speakers, "Listen as"), no convolution
+/// filter and no linear phase; the output gain on every speaker; then each speaker's room correction, trim and delay.
 /// Channels without a known speaker pass through untouched.
 public static class ApoConfig
 {
@@ -37,14 +38,19 @@ public static class ApoConfig
     /// device. <paramref name="Latency"/>: the FIRs' delay in samples.</summary>
     public sealed record FirFiles(string Left, string Right, string? Others, int Latency);
 
+    /// <summary>The convolution filter's files (see <see cref="ConvolutionFilterFiles"/>), relative to
+    /// the configuration file: the left channel's (or the one both channels share) and the right one's.</summary>
+    public sealed record FilterFiles(string Left, string? Right);
+
     /// <summary><paramref name="Speakers"/>: the files for Virtual Speakers when the device has
     /// them on and they could be written; without them the effect is left out.
     /// <paramref name="Simulation"/>: the "Listen as" device playing on this output, if any.
     /// <paramref name="Layout"/>: the output's speakers, one position per channel (null: unknown).
     /// <paramref name="Fir"/>: the linear-phase EQ's files when the device plays in linear phase and
-    /// they are ready; until then it plays the biquads.</summary>
+    /// they are ready; until then it plays the biquads. <paramref name="Filter"/>: the convolution
+    /// filter's files when the device has it on and they could be written.</summary>
     public sealed record Device(string Guid, string Name, int Channels, double SampleRate, DspSettings Settings, SpeakerFiles? Speakers = null,
-                                DeviceSimulation? Simulation = null, SpeakerLayout? Layout = null, FirFiles? Fir = null);
+                                DeviceSimulation? Simulation = null, SpeakerLayout? Layout = null, FirFiles? Fir = null, FilterFiles? Filter = null);
 
     /// <summary>Whether an output with <paramref name="channels"/> and <paramref name="layout"/> gets the
     /// per-speaker processing: more than two channels, a surround layout (more than a front pair), and
@@ -122,6 +128,11 @@ public static class ApoConfig
             // Bypassed in linear phase: as late as the FIR, so that switching does not jump in time.
             if (fir != null) sb.AppendLine($"Delay: {fir.Latency.ToString(Inv)} samples");
         }
+
+        // The convolution filter: after the EQ, bypassed or not, on the stereo pair (as on macOS).
+        var fx0 = s.Effects;
+        if (fx0.ConvolutionEnabled && !string.IsNullOrEmpty(fx0.Convolution) && d.Filter is { } filter)
+            AppendFilter(sb, filter, d.Channels);
 
         // "Listen as": on top of the EQ, bypassed or not. No limiter follows, so the make-up gain
         // keeps the headroom of the EQ (see DeviceSimulation.MakeupGainDb).
@@ -205,6 +216,31 @@ public static class ApoConfig
         sb.AppendLine("Copy: " + string.Join(" ",
             new[] { $"1={Sum((l1, "1"), (l2, "2"))}", $"2={Sum((r1, "1"), (r2, "2"))}" }
             .Concat(others.Select(o => $"{o}={Sum((outputGain, o.ToString(Inv)))}"))));
+    }
+
+    /// The convolution filter: the left and right channel convolved with their own response, or both
+    /// with the one of a mono filter. Further channels of an interface pass by, as on macOS.
+    private static void AppendFilter(StringBuilder sb, FilterFiles filter, int channels)
+    {
+        sb.AppendLine("# Convolution filter");
+        if (channels < 2)
+        {
+            sb.AppendLine($"Convolution: {filter.Left}");
+            return;
+        }
+        if (filter.Right is { } right)
+        {
+            sb.AppendLine("Channel: 1");
+            sb.AppendLine($"Convolution: {filter.Left}");
+            sb.AppendLine("Channel: 2");
+            sb.AppendLine($"Convolution: {right}");
+        }
+        else
+        {
+            sb.AppendLine(channels == 2 ? "Channel: all" : "Channel: 1 2");
+            sb.AppendLine($"Convolution: {filter.Left}");
+        }
+        sb.AppendLine("Channel: all");
     }
 
     /// The linear-phase EQ: each channel convolved with its FIR, which holds the preamp.

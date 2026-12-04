@@ -63,3 +63,6 @@
 "Tapline keeps running in the notification area. Right-click its icon to quit." = "Tapline 仍在通知区域（托盘）运行。右键点它的图标可以退出。";
 "What you hear when the EQ is switched off (EQ switch, Ctrl+B, Ctrl+Alt+Shift+B, notification area)." = "关掉 EQ 时听到的声音（EQ 开关、Ctrl+B、Ctrl+Alt+Shift+B、通知区域）。";
 "WAV files" = "WAV 文件";
+
+/* Convolution filter */
+"This filter boosts some frequencies by up to %@. Equalizer APO has no limiter: lower Output Gain by as much so loud music cannot clip." = "这个滤波器对部分频率的提升最多达 %@。Equalizer APO 没有限幅器：请把输出增益调低同样的幅度，以免响亮的音乐削波。";
