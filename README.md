@@ -116,6 +116,7 @@ Windows has no equivalent of the macOS process taps, so Tapline uses [Equalizer 
 | Limiter | ✓ | ✗ (keep the preamp on **Auto**) |
 | Output gain, balance, stereo width, mono, swap left and right, crossfeed | ✓ | ✓ (on a mono output only output gain) |
 | Virtual speakers (HRIR/BRIR convolution, HeSuVi import) | ✓ | ✓ (Equalizer APO's convolver) |
+| Convolution filter: your own FIR correction from a WAV file | ✓ | ✗ (macOS only for now) |
 | Listen As: other headphones (squig.link) and everyday speakers through your headphones | ✓, level-matched | ✓, quieter than level-matched where a boost could clip (no limiter) |
 | Audio Unit plugin for Logic Pro, GarageBand and other hosts | ✓ (AUv3) | ✗ |
 | Switch the output or input device | ✓ | ✓ |
@@ -325,6 +326,7 @@ The **Effects** page works on everything that plays through the current device:
 - **Balance**, **Stereo Width** (0% is mono), **Mono** and **Swap left and right**.
 - **Headphone Crossfeed**: blends a little of each channel into the other, like listening to speakers. It makes hard-panned recordings less tiring on headphones.
 - **Virtual Speakers**: puts the music in front of you, as if it played from a pair of speakers, instead of inside your head. See below. It replaces crossfeed: switching one on switches the other off.
+- **Convolution Filter**: plays everything through a FIR filter from a WAV file, such as a room correction made in REW or rePhase. See below.
 
 > **On Windows:** there is no limiter, because Equalizer APO has none. Keep the preamp on **Auto** so boosts can't clip, and lower **Output Gain** if the meters reach the top. **Virtual Speakers** use Equalizer APO's own convolver, as HeSuVi does: Tapline writes the impulse responses at the device's sample rate into Equalizer APO's `config\Tapline\VirtualSpeakers` folder.
 
@@ -348,6 +350,23 @@ Where to find more sets:
 - [HeSuVi](https://sourceforge.net/projects/hesuvi/): its download has an `hrir` folder with many dummy-head and room sets in its 14-channel format. Where a set comes in several sample rates, pick your device's to avoid resampling.
 - [ASH Listening Set](https://github.com/ShanonPearce/ASH-Listening-Set): BRIRs of many rooms, as HeSuVi files or as one stereo file per direction (import the 30° and 330° files together). Licensed for non-commercial use.
 - **Your own head**: [Impulcifer](https://github.com/jaakkopasanen/Impulcifer) measures your ears in your room with a pair of binaural in-ear microphones, your speakers and your headphones, and writes `hesuvi.wav`. Import that: it is the closest thing to a personal calibration, like the one SoundID Virtual Monitoring PRO makes with its microphones.
+
+#### Convolution filter
+
+If you already have a correction as a FIR filter (an impulse response in a WAV file, as [REW](https://www.roomeqwizard.com), [rePhase](https://rephase.org), DRC-FIR, Acourate, Audiolense or [AutoEq](https://github.com/jaakkopasanen/AutoEq) write them), Tapline can play everything through it, the way Equalizer APO's `Convolution:` or a convolver plugin does. On the **Effects** page, click **Import…** in the **Convolution Filter** card and choose:
+
+- one **mono** file: the same filter on both channels,
+- one **stereo** file: its first channel filters the left side, its second the right, or
+- two **mono** files, one per channel, named so that the left one sorts first ("Room L.wav" and "Room R.wav", "left" and "right", "1" and "2").
+
+PCM (8 to 32 bit) and 32/64-bit float WAV files work, at any sample rate: Tapline resamples the filter to the output's rate, and again when the rate changes, so one file is enough. A filter can be up to 131,072 taps long at the output's rate (2.7 s at 48 kHz); a longer one is cut with a short fade. Silence at the start and end of the file is dropped.
+
+Good to know:
+
+- The filter comes after the EQ and before the other effects, and it plays whether or not the EQ is switched on. To play only the filter, switch the EQ off.
+- The card shows the filter's latency: the delay inside the filter itself (next to none for a minimum-phase filter, half its length for a linear-phase one) plus 256 samples (5.3 ms at 48 kHz) for the convolution. Video may lose lip sync with a long linear-phase filter.
+- Tapline plays the file as it is, without changing its level. If the filter boosts some frequencies, the card says by how much: keep the limiter on, or lower **Output Gain** by as much.
+- The filter is chosen per output device and saved in presets with **Include effects**. It covers a stereo pair, so it stays off on a surround speaker layout.
 
 ### 7. Several outputs and setups
 
@@ -499,6 +518,7 @@ apps ──► process taps of the output device's stream (apps are muted at the
 - Drift compensation is on for devices with their own crystal (USB, built-in) and off for Bluetooth and virtual devices, where it would make the HAL add and drop samples.
 - The realtime path is plain C (`Packages/TaplineCore/Sources/TaplineDSP`): no allocation, locks or Swift runtime on the audio thread. Parameters reach it through a lock-free triple buffer. Filters are RBJ biquads computed in double precision.
 - Virtual Speakers are a uniformly partitioned FFT convolution (overlap-save, 256-sample partitions, Accelerate's real FFT) of up to 65,536 taps per path. The main thread transforms a new set and hands it over through an atomic pointer; the audio thread crossfades to it and hands the old one back to be freed.
+- The convolution filter is a third instance of that engine after the EQ, with one FIR per channel and up to 131,072 taps. An imported filter is trimmed, resampled to the device rate (Kaiser-windowed sinc) and transformed on the main thread.
 - Linear phase plays preamp, EQ and tone through the same convolution engine: one symmetric FIR per channel, designed on a background queue from the curve's magnitude (its zero-phase impulse response under a Tukey window, at least 1.25 s long for high precision and a quarter of that for low latency) and cut into 64 partitions. Each length has its own engine and delay lines, so switching between them fades like switching to minimum phase. The bypassed signal and the other channels of a multichannel stream go through delay lines of the same latency, so switching neither comb-filters nor jumps in time.
 - Listen As runs in a block of its own after the EQ: up to 16 biquads, a make-up gain and a mid/side width, crossfaded like the EQ when it is switched. A headphone simulation is fitted by the same EQ fitter, with the reference target as the "measurement" and the device as the "target".
 - While the EQ is bypassed, one gain takes the place of preamp, EQ and tone: the loudness change of the whole EQ on pink noise, K-weighted as in ITU-R BS.1770, limited to 0 dB at most. Switching the EQ on or off crossfades the two paths over one audio buffer.
@@ -574,7 +594,7 @@ The Windows version is released together with the Mac version, under the same nu
 - Virtual Speakers have no head tracking: the speakers turn with your head.
 - Linear phase cannot resolve the narrowest bells at the very bottom completely (Q 18 at 20 Hz is about 1 dB short at ±6 dB in high precision, 4 dB in low latency). On Windows it has only the high-precision length, and the sound pauses after every change.
 - Listen As's speaker profiles are approximations of typical devices, not measurements of any product, and its headphone simulations assume your own headphones are corrected to their target.
-- The Audio Unit is for macOS only and AUv3 only (no VST3, AAX or CLAP), and stereo, or mono in and stereo out: no surround. It plays presets, not a device's whole setup: the speaker corrections of a surround layout, the other effects and the Virtual Speakers sets you imported into the app are not in it, and its Listen as offers only the headphones last chosen in the app.
+- The Audio Unit is for macOS only and AUv3 only (no VST3, AAX or CLAP), and stereo, or mono in and stereo out: no surround. It plays presets, not a device's whole setup: the speaker corrections of a surround layout, the other effects, the convolution filter and the Virtual Speakers sets you imported into the app are not in it, and its Listen as offers only the headphones last chosen in the app.
 - The plugin applies automation within a few hundredths of a second, not to the sample, so play automation in real time rather than bouncing offline. It is validated with auval and through the Audio Unit API on every build; please report what you find in Logic Pro and other hosts.
 
 ## Credits

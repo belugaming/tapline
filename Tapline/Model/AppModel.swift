@@ -27,6 +27,8 @@ final class AppModel {
     /// Hearing protection: the level estimate, the dose, the guards and their notifications.
     let hearing = HearingMonitor()
     let speakers = VirtualSpeakerLibrary()
+    /// The FIR filters imported for the convolution filter (Effects).
+    let filters = ConvolutionLibrary()
     @ObservationIgnored let engine = TapEngine()
 
     private(set) var status: Status = .off
@@ -65,6 +67,8 @@ final class AppModel {
     var safetyMessage: String?
     /// Why the chosen Virtual Speakers set could not be loaded.
     private(set) var virtualSpeakersProblem: String?
+    /// Why the chosen convolution filter could not be loaded.
+    private(set) var convolutionProblem: String?
     var globalShortcutsEnabled: Bool {
         didSet {
             defaults.set(globalShortcutsEnabled, forKey: Keys.shortcuts)
@@ -349,6 +353,7 @@ final class AppModel {
         pushParams()
         engine.kernel.setSpeakers(playingSettings, layout: engine.speakerLayout, firstChannel: engine.speakerFirstChannel, sampleRate: engine.sampleRate)
         pushVirtualSpeakers()
+        pushConvolution()
         pushLinearPhase()
     }
 
@@ -480,6 +485,31 @@ final class AppModel {
             // Remembered under the same key, so it is not retried on every settings change.
             engine.kernel.setVirtualSpeakers(nil, gain: 1, key: key)
             virtualSpeakersProblem = String(localized: "Could not load \(set.name): \(VirtualSpeakerLibrary.message(for: error))")
+        }
+    }
+
+    /// Hands the chosen convolution filter to the kernel when the filter or the sample rate
+    /// changed. Loaded the first time the effect is switched on, then kept while it is off so
+    /// switching it on again is instant.
+    private func pushConvolution() {
+        let fx = playingSettings.effects
+        guard fx.convolutionEnabled || engine.kernel.convolutionKey != nil else { return }
+        guard let info = filters.resolve(fx.convolution) else {
+            // None chosen, or it was removed: the kernel lets go of what it has.
+            engine.kernel.setConvolution(nil, key: nil)
+            convolutionProblem = nil
+            return
+        }
+        let key = ConvolutionLibrary.key(info.id, sampleRate: engine.sampleRate)
+        guard key != engine.kernel.convolutionKey else { return }
+        do {
+            let prepared = try filters.prepared(info, sampleRate: engine.sampleRate)
+            engine.kernel.setConvolution(prepared.filter, key: prepared.key)
+            convolutionProblem = nil
+        } catch {
+            // Remembered under the same key, so it is not retried on every settings change.
+            engine.kernel.setConvolution(nil, key: key)
+            convolutionProblem = String(localized: "Could not load \(info.name): \(ConvolutionLibrary.message(for: error))")
         }
     }
 
@@ -791,6 +821,41 @@ final class AppModel {
         speakers.remove(id)
         if settings.effects.virtualSpeakers == id {
             mutate { $0.effects.virtualSpeakers = EffectsSettings.defaultVirtualSpeakers }
+        } else {
+            pushSettings()
+        }
+    }
+
+    // MARK: - Convolution filter
+
+    func setConvolution(_ on: Bool) {
+        mutate { $0.effects.convolutionEnabled = on }
+    }
+
+    func chooseConvolution(_ id: String) {
+        mutate { $0.effects.convolution = id }
+    }
+
+    /// The filter chosen on the current device; nil for none (or one that was removed).
+    var currentConvolution: ConvolutionFilterInfo? { filters.resolve(settings.effects.convolution) }
+
+    /// Imports a FIR filter (one mono or stereo WAV file, or two mono ones) and switches the
+    /// convolution filter on with it.
+    func importConvolution(from urls: [URL]) throws {
+        let info = try filters.importFiles(urls)
+        mutate {
+            $0.effects.convolution = info.id
+            $0.effects.convolutionEnabled = true
+        }
+    }
+
+    func removeConvolution(_ id: String) {
+        filters.remove(id)
+        if settings.effects.convolution == id {
+            mutate {
+                $0.effects.convolution = ""
+                $0.effects.convolutionEnabled = false
+            }
         } else {
             pushSettings()
         }
