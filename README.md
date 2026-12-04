@@ -84,7 +84,7 @@ What makes it different:
 
 These steps are for macOS. For Windows, see [Install on Windows](#install-on-windows).
 
-1. Download `Tapline-x.y.z.dmg` from the [latest release](https://github.com/belugaming/tapline/releases/latest).
+1. From the [latest release](https://github.com/belugaming/tapline/releases/latest), download `Tapline-x.y.z-AppleSilicon.dmg` for a Mac with Apple Silicon (M1 and later) or `Tapline-x.y.z-Intel.dmg` for an Intel Mac. Not sure? Apple menu → **About This Mac** shows **Chip** on Apple Silicon and **Processor** on Intel.
 2. Open it and drag **Tapline.app** onto the **Applications** shortcut next to it.
 3. Open Tapline. Release builds are not notarized yet, so macOS blocks the first launch. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the message about Tapline. (Since macOS 15, right-clicking and choosing Open no longer works for this.)
 
@@ -128,7 +128,7 @@ Windows has no equivalent of the macOS process taps, so Tapline uses [Equalizer 
 ### Install on Windows
 
 1. Install [Equalizer APO](https://sourceforge.net/projects/equalizerapo/). At the end its Configurator opens: tick the output devices you use (speakers, headphones…), then restart Windows.
-2. Download `Tapline-x.y.z-win-x64-setup.exe` from the newest [release](https://github.com/belugaming/tapline/releases?q=windows) whose title starts with "Tapline for Windows", and run it. It is not code-signed yet, so SmartScreen may warn: click **More info → Run anyway**.
+2. Download `Tapline-x.y.z-Windows-x64-setup.exe` from the [latest release](https://github.com/belugaming/tapline/releases/latest) and run it. It is not code-signed yet, so SmartScreen may warn: click **More info → Run anyway**.
 3. Open Tapline. If Equalizer APO already has a configuration, Tapline asks before it replaces it: click **Use Tapline**, or **Import Its EQ as a Preset and Use Tapline** to keep your old EQ as a preset. The old configuration is also kept as `config-before-tapline.txt` and can be restored under **Devices → Audio Engine**.
 4. Play something and pick a preset, or continue with the [tutorials](#tutorials).
 
@@ -580,9 +580,9 @@ Tapline follows [Semantic Versioning](https://semver.org/). The version is defin
 scripts/release.sh 0.2.0 --push
 ```
 
-The script checks that `main` is clean, bumps the version, turns the Unreleased section into `0.2.0`, commits, tags `v0.2.0` and pushes. The [Release workflow](.github/workflows/release.yml) then tests and builds Tapline on GitHub's macOS runners and publishes the disk image with that changelog section as release notes. Versions with a suffix such as `0.3.0-beta.1` become pre-releases. Every push to `main` is built with Xcode 27 by the [CI workflow](.github/workflows/ci.yml).
+The script checks that `main` is clean, bumps the version, turns the Unreleased section into `0.2.0`, commits, tags `v0.2.0` and pushes. The [Release workflow](.github/workflows/release.yml) then tests and builds Tapline for macOS and for Windows and publishes one release with three downloads: `Tapline-0.2.0-AppleSilicon.dmg`, `Tapline-0.2.0-Intel.dmg` and `Tapline-0.2.0-Windows-x64-setup.exe`. The Mac app is built once as a universal app (the build fails if a slice is missing) and split into the two disk images, each signed on its own; the update feed offers each Mac its own. Versions with a suffix such as `0.3.0-beta.1` become pre-releases. Every push to `main` is built with Xcode 27 by the [CI workflow](.github/workflows/ci.yml).
 
-The Windows version is released together with the Mac version, under the same number. Every release ships for Apple Silicon, Intel and Windows at once: the Mac build fails unless the app and the Audio Unit are universal, and `scripts/release.sh` always tags the Windows release too. Collect Windows changes under **Unreleased** in [windows/CHANGELOG.md](windows/CHANGELOG.md): the script turns that section into `## 0.2.0` (with a line saying nothing changed on Windows when it is empty), sets the version in `Tapline.csproj` and tags `windows-v0.2.0` on the same commit. The [Windows release workflow](.github/workflows/release-windows.yml) then tests and builds Tapline on a Windows runner and publishes the installer as "Tapline for Windows 0.2.0", with that changelog section as release notes. Versions with a suffix become pre-releases, and Windows releases are never marked as the latest release, so the download link in [Install](#install) keeps pointing to the Mac version. Changes to `windows/` are built on Windows by the [Windows workflow](.github/workflows/windows.yml).
+Windows changes go under **Unreleased** in [windows/CHANGELOG.md](windows/CHANGELOG.md): the script turns that section into `## 0.2.0` (with a line saying nothing changed on Windows when it is empty) and sets the version in `Tapline.csproj`; the release notes include it. To rebuild an existing release in this layout, run the Release workflow by hand with its tag. Changes to `windows/` are built on Windows by the [Windows workflow](.github/workflows/windows.yml).
 
 ## Known limitations
 

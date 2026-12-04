@@ -1,4 +1,4 @@
-; Inno Setup script for Tapline for Windows. Built by .github/workflows/release-windows.yml:
+; Inno Setup script for Tapline for Windows. Built by .github/workflows/release.yml (the windows job):
 ;   iscc /DAppVersion=0.1.0 /DSourceDir=..\artifacts\publish /DOutputDir=..\artifacts\dist Tapline.iss
 
 #ifndef AppVersion
