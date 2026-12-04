@@ -56,14 +56,15 @@ jobs:
           xcodebuild -project Tapline.xcodeproj -scheme Tapline -configuration Release \
             -derivedDataPath build \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
-            ARCHS=arm64 CODE_SIGN_IDENTITY=- -quiet build
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- -quiet build
           app=build/Build/Products/Release/Tapline.app
-          # Apple Silicon only for now: the x86_64 slice stopped building in 0.8.0. The appcast
-          # marks the update arm64-only (scripts/appcast.sh), so Intel Macs stay on 0.7.0.
+          # One universal app for Apple Silicon and Intel, the Audio Unit included. The
+          # architectures are named: the runner image of late November 2026 builds arm64 alone
+          # by default, which is how 0.8.0 and 0.9.0 came out without Intel.
           for binary in "$app/Contents/MacOS/Tapline" "$app/Contents/PlugIns/TaplineAU.appex/Contents/MacOS/TaplineAU"; do
             archs="$(lipo -archs "$binary")"
             echo "$binary: $archs"
-            [[ " $archs " == *" arm64 "* ]] || { echo "::error::$binary has no arm64 slice"; exit 1; }
+            [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || { echo "::error::$binary is not universal"; exit 1; }
           done
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" "$app/Contents/Info.plist"
 

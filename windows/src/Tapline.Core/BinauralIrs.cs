@@ -211,7 +211,7 @@ public sealed class BinauralIrs
     }
 
     /// <summary>Kaiser-windowed sinc interpolation from a tabulated kernel.</summary>
-    private sealed class Resampler
+    internal sealed class Resampler
     {
         private const double StepsPerSample = 512;
         private readonly double ratio;

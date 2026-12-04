@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Fixed
+- **Intel Macs again**: 0.8.0 and 0.9.0 came out for Apple Silicon only, because the build had quietly stopped including Intel. The download is one app for both again, the Audio Unit included, and Intel Macs on 0.7.0 are offered this update, with everything since: loudness compensation, hearing protection, the hearing test, presets on all your Macs, the blind test, the room acoustics card, the subwoofer check and the convolution filter.
+
 ## [0.9.0] - 2026-12-04
 
 ### Added

@@ -8,7 +8,7 @@
   <a href="https://github.com/belugaming/tapline/actions/workflows/ci.yml"><img src="https://github.com/belugaming/tapline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/belugaming/tapline/releases/latest"><img src="https://img.shields.io/github/v/release/belugaming/tapline?include_prereleases&sort=semver" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-black?logo=apple" alt="macOS 15+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-black" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-black" alt="Apple Silicon and Intel">
   <a href="#windows"><img src="https://img.shields.io/badge/Windows-10%2B-0078D4" alt="Windows 10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/belugaming/tapline" alt="License: GPL-3.0"></a>
 </p>
@@ -73,7 +73,7 @@ What makes it different:
 **macOS**
 
 - macOS 15 Sequoia or later
-- A Mac with Apple Silicon (Intel Macs: Tapline 0.7.0, the last version for Intel so far)
+- A Mac with Apple Silicon or an Intel processor
 
 **Windows**
 
@@ -116,7 +116,7 @@ Windows has no equivalent of the macOS process taps, so Tapline uses [Equalizer 
 | Limiter | ✓ | ✗ (keep the preamp on **Auto**) |
 | Output gain, balance, stereo width, mono, swap left and right, crossfeed | ✓ | ✓ (on a mono output only output gain) |
 | Virtual speakers (HRIR/BRIR convolution, HeSuVi import) | ✓ | ✓ (Equalizer APO's convolver) |
-| Convolution filter: your own FIR correction from a WAV file | ✓ | ✗ (macOS only for now) |
+| Convolution filter: your own FIR correction from a WAV file | ✓ | ✓ (Equalizer APO's convolver) |
 | Listen As: other headphones (squig.link) and everyday speakers through your headphones | ✓, level-matched | ✓, quieter than level-matched where a boost could clip (no limiter) |
 | Audio Unit plugin for Logic Pro, GarageBand and other hosts | ✓ (AUv3) | ✗ |
 | Switch the output or input device | ✓ | ✓ |
@@ -367,6 +367,8 @@ Good to know:
 - The card shows the filter's latency: the delay inside the filter itself (next to none for a minimum-phase filter, half its length for a linear-phase one) plus 256 samples (5.3 ms at 48 kHz) for the convolution. Video may lose lip sync with a long linear-phase filter.
 - Tapline plays the file as it is, without changing its level. If the filter boosts some frequencies, the card says by how much: keep the limiter on, or lower **Output Gain** by as much.
 - The filter is chosen per output device and saved in presets with **Include effects**. It covers a stereo pair, so it stays off on a surround speaker layout.
+
+> **On Windows:** Equalizer APO's convolver plays the filter: Tapline writes it at the device's sample rate into Equalizer APO's `config\Tapline\Convolution` folder. Its latency is only the filter's own delay, but Equalizer APO starts its convolver afresh whenever its configuration changes (also while you adjust the EQ), so with a long linear-phase filter the sound pauses briefly after each change. There is no limiter: if the card says the filter boosts, lower **Output Gain** by as much.
 
 ### 7. Several outputs and setups
 

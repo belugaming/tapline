@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Brings over the convolution filter of Tapline 0.9.0 for macOS. The other macOS features since 0.5.0 (loudness compensation, hearing protection, the hearing test, presets on all your computers, the blind test, the room acoustics card, the subwoofer check) are not in the Windows version yet.
+
+- **Convolution Filter** on the Effects page: play everything through your own FIR filter from a WAV file, such as a room or headphone correction made in REW, rePhase, DRC-FIR, Acourate or AutoEq. Import one mono file (the same filter on both channels), one stereo file (left and right), or two mono files named like "Room L" and "Room R", at any sample rate: Tapline converts the filter to the output's rate (up to 131,072 taps, 2.7 s at 48 kHz) and plays it on Equalizer APO's convolver, after the EQ, whether or not the EQ is on. The card shows its latency and how much it boosts: Equalizer APO has no limiter, so lower **Output Gain** by as much. Chosen per device, saved in presets with **Include effects**, and off on surround speaker layouts. Equalizer APO starts its convolver afresh whenever its configuration changes, so with a long linear-phase filter the sound pauses briefly after each change.
+
 ## 0.5.0
 
 Brings over Listen As, the linear-phase EQ and surround speaker calibration of Tapline 0.5.0 for macOS. The low-latency linear-phase mode and the Audio Unit plugin are macOS only.

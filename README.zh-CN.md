@@ -8,7 +8,7 @@
   <a href="https://github.com/belugaming/tapline/actions/workflows/ci.yml"><img src="https://github.com/belugaming/tapline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/belugaming/tapline/releases/latest"><img src="https://img.shields.io/github/v/release/belugaming/tapline?include_prereleases&sort=semver" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-black?logo=apple" alt="macOS 15+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-black" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-black" alt="Apple Silicon and Intel">
   <a href="#windows-版"><img src="https://img.shields.io/badge/Windows-10%2B-0078D4" alt="Windows 10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/belugaming/tapline" alt="License: GPL-3.0"></a>
 </p>
@@ -73,7 +73,7 @@ Tapline 也有 Windows 10 和 11 版，页面和 macOS 版一样，基于 Equali
 **macOS**
 
 - macOS 15 Sequoia 或更高版本
-- Apple Silicon 芯片的 Mac（Intel Mac 目前请用 0.7.0）
+- Apple Silicon 或 Intel 芯片的 Mac
 
 **Windows**
 
@@ -116,7 +116,7 @@ Windows 没有 macOS 进程截取（process tap）那样的接口，所以 Tapli
 | 限幅器 | ✓ | ✗（请把预增益保持在**自动**） |
 | 输出增益、声道平衡、立体声宽度、单声道、左右互换、交叉馈送 | ✓ | ✓（单声道输出设备上只有输出增益） |
 | 虚拟音箱（HRIR/BRIR 卷积，导入 HeSuVi） | ✓ | ✓（用 Equalizer APO 的卷积器） |
-| 卷积滤波器：用 WAV 文件导入你自己的 FIR 校正 | ✓ | ✗（目前只有 macOS 版） |
+| 卷积滤波器：用 WAV 文件导入你自己的 FIR 校正 | ✓ | ✓（用 Equalizer APO 的卷积器） |
 | 模拟试听：用自己的耳机听其他耳机（squig.link）和日常设备扬声器的声音 | ✓，响度匹配 | ✓，提升可能削波时会比响度匹配更小声（没有限幅器） |
 | Audio Unit 插件（Logic Pro、GarageBand 等宿主） | ✓（AUv3） | ✗ |
 | 切换输出、输入设备 | ✓ | ✓ |
@@ -367,6 +367,8 @@ Tapline 处理多声道输出的方式：
 - 卡片上会显示滤波器的延迟：滤波器本身的延迟（最小相位滤波器几乎没有，线性相位滤波器是长度的一半），再加上卷积带来的 256 个采样（48 kHz 下 5.3 毫秒）。线性相位滤波器很长时，视频可能对不上口型。
 - Tapline 原样播放文件，不改变它的电平。如果滤波器对某些频率有提升，卡片上会写明提升了多少：请保持限幅器开启，或者把**输出增益**调低同样的幅度。
 - 滤波器按输出设备分别选择，保存预设时勾选**包含效果设置**也会一起保存。它只处理一对立体声声道，所以在环绕声音箱布局上保持关闭。
+
+> **Windows 上：** 滤波器由 Equalizer APO 的卷积器播放：Tapline 按设备的采样率把它写进 Equalizer APO 的 `config\Tapline\Convolution` 文件夹。延迟只有滤波器本身的延迟，但 Equalizer APO 的配置每次改变（包括调 EQ 时），它都会重新启动卷积器，所以用很长的线性相位滤波器时，每次改动后声音会短暂停顿。Windows 上没有限幅器：如果卡片提示滤波器有提升，请把**输出增益**调低同样的幅度。
 
 ### 7. 多个设备、多套配置
 
