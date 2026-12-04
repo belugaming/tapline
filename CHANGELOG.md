@@ -9,6 +9,8 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-04
+
 ### Fixed
 - **Intel Macs again**: 0.8.0 and 0.9.0 came out for Apple Silicon only, because the build had quietly stopped including Intel. The download is one app for both again, the Audio Unit included, and Intel Macs on 0.7.0 are offered this update, with everything since: loudness compensation, hearing protection, the hearing test, presets on all your Macs, the blind test, the room acoustics card, the subwoofer check and the convolution filter.
 
@@ -187,7 +189,8 @@ First public beta.
 ### Fixed
 - Sustained notes no longer wobble on Bluetooth outputs such as AirPods.
 
-[Unreleased]: https://github.com/belugaming/tapline/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/belugaming/tapline/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/belugaming/tapline/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/belugaming/tapline/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/belugaming/tapline/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/belugaming/tapline/compare/v0.6.2...v0.7.0
