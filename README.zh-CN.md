@@ -582,7 +582,7 @@ scripts/release.sh 0.2.0 --push
 
 这个脚本会检查 `main` 分支有没有未提交的改动，然后更新版本号，把 Unreleased 整理成 `0.2.0`，提交、打 `v0.2.0` 标签并推送。接着[发布工作流](.github/workflows/release.yml)会在 GitHub 的 macOS 服务器上测试、编译，把 .dmg 磁盘映像连同这一段更新日志发布到 Releases。带后缀的版本（比如 `0.3.0-beta.1`）会标记为预发布版。每次推送到 `main`，[CI 工作流](.github/workflows/ci.yml)都会用 Xcode 27 编译一遍。
 
-Windows 版和 Mac 版一起发布，版本号相同。Windows 版的改动记在 [windows/CHANGELOG.md](windows/CHANGELOG.md) 的 **Unreleased** 部分：这一段有内容时，`scripts/release.sh` 会把它也整理成 `## 0.2.0`，更新 `Tapline.csproj` 里的版本号，并在同一个提交上打 `windows-v0.2.0` 标签。加上 `--no-windows` 则只发布 Mac 版，Windows 的条目留到以后。[Windows 发布工作流](.github/workflows/release-windows.yml)随后会在 Windows 服务器上测试、编译，把安装程序发布为 “Tapline for Windows 0.2.0”，并用这一段更新日志作为发布说明。带后缀的版本会标记为预发布版；Windows 版永远不会被标记为最新版本，所以[安装](#安装)里的下载链接始终指向 Mac 版。`windows/` 下的改动由 [Windows 工作流](.github/workflows/windows.yml)在 Windows 上编译。
+Windows 版和 Mac 版一起发布，版本号相同。每次发布都同时提供 Apple Silicon、Intel 和 Windows 三个版本：Mac 版的应用和 Audio Unit 不是通用二进制就编译失败，`scripts/release.sh` 也总会打上 Windows 的标签。Windows 版的改动记在 [windows/CHANGELOG.md](windows/CHANGELOG.md) 的 **Unreleased** 部分：脚本会把它整理成 `## 0.2.0`（这一段为空时写一句“Windows 版没有改动”），更新 `Tapline.csproj` 里的版本号，并在同一个提交上打 `windows-v0.2.0` 标签。[Windows 发布工作流](.github/workflows/release-windows.yml)随后会在 Windows 服务器上测试、编译，把安装程序发布为 “Tapline for Windows 0.2.0”，并用这一段更新日志作为发布说明。带后缀的版本会标记为预发布版；Windows 版永远不会被标记为最新版本，所以[安装](#安装)里的下载链接始终指向 Mac 版。`windows/` 下的改动由 [Windows 工作流](.github/workflows/windows.yml)在 Windows 上编译。
 
 ## 已知限制
 
