@@ -86,18 +86,21 @@ jobs:
           done
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" "$app/Contents/Info.plist"
 
-      # ditto --arch keeps one architecture of every binary in the bundle, the Audio Unit and
+      # lipo -thin keeps one architecture of every binary in the bundle, the Audio Unit and
       # Sparkle included. Each app is signed after the split, so its signature matches it.
       - name: Split by architecture
         run: |
           set -o pipefail
           for arch in arm64 x86_64; do
-            ditto --arch "$arch" build/Build/Products/Release/Tapline.app "build/$arch/Tapline.app"
+            ditto build/Build/Products/Release/Tapline.app "build/$arch/Tapline.app"
             while IFS= read -r -d '' file; do
               if archs="$(lipo -archs "$file" 2>/dev/null)"; then
+                [[ " $archs " == *" $arch "* ]] || { echo "::error::$file has no $arch slice"; exit 1; }
+                [[ "$archs" == "$arch" ]] || lipo "$file" -thin "$arch" -output "$file"
+                archs="$(lipo -archs "$file")"
                 [[ "$archs" == "$arch" ]] || { echo "::error::$file is $archs in the $arch app"; exit 1; }
               fi
-            done < <(find "build/$arch/Tapline.app" -type f -perm -u+x -print0)
+            done < <(find "build/$arch/Tapline.app" -type f -print0)
             echo "build/$arch/Tapline.app: $arch only"
           done
 
