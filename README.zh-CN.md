@@ -8,7 +8,7 @@
   <a href="https://github.com/belugaming/tapline/actions/workflows/ci.yml"><img src="https://github.com/belugaming/tapline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/belugaming/tapline/releases/latest"><img src="https://img.shields.io/github/v/release/belugaming/tapline?include_prereleases&sort=semver" alt="Release"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-black?logo=apple" alt="macOS 15+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-black" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-black" alt="Apple Silicon and Intel">
   <a href="#windows-版"><img src="https://img.shields.io/badge/Windows-10%2B-0078D4" alt="Windows 10+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/belugaming/tapline" alt="License: GPL-3.0"></a>
 </p>
@@ -73,7 +73,7 @@ Tapline 也有 Windows 10 和 11 版，页面和 macOS 版一样，基于 Equali
 **macOS**
 
 - macOS 15 Sequoia 或更高版本
-- Apple Silicon 芯片的 Mac（Intel Mac 目前请用 0.7.0）
+- Apple Silicon 或 Intel 芯片的 Mac
 
 **Windows**
 
