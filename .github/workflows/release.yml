@@ -1,27 +1,45 @@
 name: Release
 
-# Runs when a version tag is pushed (scripts/release.sh creates one).
-# Pull requests that change the release process run every step except Publish.
+# One GitHub release per version, with every download in it: the Mac app for Apple Silicon,
+# the Mac app for Intel and the Windows installer. Runs when a v* tag is pushed
+# (scripts/release.sh creates one). Run it by hand with a tag to rebuild an existing release
+# in place. Pull requests that change the release process run every step except Publish.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build and publish, e.g. v0.9.1
+        required: true
   pull_request:
     paths:
       - .github/workflows/release.yml
       - scripts/**
+      - windows/installer/**
 
 permissions:
   contents: write
 
+env:
+  # The tag being released; empty on a pull request, which uses the version in project.yml.
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
 jobs:
-  release:
+  macos:
     runs-on: xcode-27
     env:
       XCODE: "27.0"
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0 # the build number is the commit count
+
+      # Rebuilding an older tag by hand: its app as tagged, the release scripts of this workflow.
+      - name: Release scripts
+        if: inputs.tag
+        run: git checkout "$GITHUB_SHA" -- scripts/appcast.sh scripts/changelog-section.sh
 
       - name: Select Xcode
         run: |
@@ -35,10 +53,10 @@ jobs:
         run: |
           project="$(scripts/version.sh)"
           version="$project"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            version="${GITHUB_REF_NAME#v}"
+          if [ -n "$TAG" ]; then
+            version="${TAG#v}"
             if [ "$version" != "$project" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME does not match MARKETING_VERSION $project in project.yml. Use scripts/release.sh."
+              echo "::error::Tag $TAG does not match MARKETING_VERSION $project in project.yml. Use scripts/release.sh."
               exit 1
             fi
           fi
@@ -49,6 +67,9 @@ jobs:
         working-directory: Packages/TaplineCore
         run: swift test
 
+      # Built once as a universal app, then split into an Apple Silicon and an Intel app below.
+      # The architectures are named: the runner image of late November 2026 builds arm64 alone
+      # by default, which is how 0.8.0 and 0.9.0 came out without Intel.
       - name: Build
         run: |
           set -o pipefail
@@ -58,9 +79,6 @@ jobs:
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- -quiet build
           app=build/Build/Products/Release/Tapline.app
-          # One universal app for Apple Silicon and Intel, the Audio Unit included. The
-          # architectures are named: the runner image of late November 2026 builds arm64 alone
-          # by default, which is how 0.8.0 and 0.9.0 came out without Intel.
           for binary in "$app/Contents/MacOS/Tapline" "$app/Contents/PlugIns/TaplineAU.appex/Contents/MacOS/TaplineAU"; do
             archs="$(lipo -archs "$binary")"
             echo "$binary: $archs"
@@ -68,36 +86,59 @@ jobs:
           done
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" "$app/Contents/Info.plist"
 
+      # ditto --arch keeps one architecture of every binary in the bundle, the Audio Unit and
+      # Sparkle included. Each app is signed after the split, so its signature matches it.
+      - name: Split by architecture
+        run: |
+          set -o pipefail
+          for arch in arm64 x86_64; do
+            ditto --arch "$arch" build/Build/Products/Release/Tapline.app "build/$arch/Tapline.app"
+            while IFS= read -r -d '' file; do
+              if archs="$(lipo -archs "$file" 2>/dev/null)"; then
+                [[ "$archs" == "$arch" ]] || { echo "::error::$file is $archs in the $arch app"; exit 1; }
+              fi
+            done < <(find "build/$arch/Tapline.app" -type f -perm -u+x -print0)
+            echo "build/$arch/Tapline.app: $arch only"
+          done
+
       - name: Sign
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-        run: scripts/sign.sh build/Build/Products/Release/Tapline.app
+        run: |
+          scripts/sign.sh build/arm64/Tapline.app
+          scripts/sign.sh build/x86_64/Tapline.app
 
-      # The signed plugin loads: auval and the Audio Unit API (see ci.yml).
+      # The signed plugin loads: auval and the Audio Unit API (see ci.yml). The runner is Apple
+      # Silicon, so it checks the Apple Silicon app; the Intel app is the same code.
       - name: Validate the Audio Unit
-        run: scripts/validate-audio-unit.sh build/Build/Products/Release/Tapline.app --test-preset
+        run: |
+          scripts/validate-audio-unit.sh build/arm64/Tapline.app --test-preset
+          codesign --verify --strict --deep --verbose=2 build/x86_64/Tapline.app
 
       - name: Package
         run: |
           set -o pipefail
           mkdir -p dist
-          name="Tapline-$VERSION.dmg"
-          # The disk image holds the app and an Applications shortcut to drag it onto.
-          stage="$(mktemp -d)/Tapline"
-          mkdir -p "$stage"
-          ditto build/Build/Products/Release/Tapline.app "$stage/Tapline.app"
-          ln -s /Applications "$stage/Applications"
-          # hdiutil sometimes fails with "Resource busy" on hosted runners; retry.
-          for attempt in 1 2 3 4 5; do
-            hdiutil create -volname "Tapline $VERSION" -srcfolder "$stage" \
-              -fs HFS+ -format UDZO -ov "dist/$name" && break
-            [ "$attempt" -lt 5 ] || exit 1
-            sleep 5
+          for arch in arm64 x86_64; do
+            case "$arch" in arm64) label=AppleSilicon ;; x86_64) label=Intel ;; esac
+            name="Tapline-$VERSION-$label.dmg"
+            # The disk image holds the app and an Applications shortcut to drag it onto.
+            stage="$(mktemp -d)/Tapline"
+            mkdir -p "$stage"
+            ditto "build/$arch/Tapline.app" "$stage/Tapline.app"
+            ln -s /Applications "$stage/Applications"
+            # hdiutil sometimes fails with "Resource busy" on hosted runners; retry.
+            for attempt in 1 2 3 4 5; do
+              hdiutil create -volname "Tapline $VERSION" -srcfolder "$stage" \
+                -fs HFS+ -format UDZO -ov "dist/$name" && break
+              [ "$attempt" -lt 5 ] || exit 1
+              sleep 5
+            done
+            hdiutil verify "dist/$name"
           done
-          hdiutil verify "dist/$name"
-          (cd dist && shasum -a 256 "$name" | tee SHA256SUMS.txt)
-          echo "DMG=dist/$name" >> "$GITHUB_ENV"
+          echo "DMG_ARM=dist/Tapline-$VERSION-AppleSilicon.dmg" >> "$GITHUB_ENV"
+          echo "DMG_INTEL=dist/Tapline-$VERSION-Intel.dmg" >> "$GITHUB_ENV"
 
       # The Sparkle feed the app checks for updates (see scripts/appcast.sh). Pre-releases get
       # none: the feed URL follows GitHub's latest release, which is never a pre-release.
@@ -111,41 +152,150 @@ jobs:
             exit 0
           fi
           sign_update=build/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
-          scripts/appcast.sh "$sign_update" "$DMG" "$VERSION" "$BUILD" > dist/appcast.xml
-          cat dist/appcast.xml
-          xmllint --noout dist/appcast.xml
-          # The signature must check out against the public key the app ships with.
-          signature="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' dist/appcast.xml)"
-          printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | tr -d '[:space:]' | "$sign_update" --ed-key-file - --verify "$DMG" "$signature"
-          public="$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" build/Build/Products/Release/Tapline.app/Contents/Info.plist)"
-          python3 scripts/check-ed-key.py "$public" "$DMG" "$signature"
-          case "$VERSION" in *-*) ;; *) echo "APPCAST=dist/appcast.xml" >> "$GITHUB_ENV" ;; esac
+          scripts/appcast.sh "$sign_update" "$VERSION" "$BUILD" "$DMG_ARM" "$DMG_INTEL" > appcast.xml
+          cat appcast.xml
+          xmllint --noout appcast.xml
+          # Each signature must check out against the public key the app ships with.
+          public="$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" build/arm64/Tapline.app/Contents/Info.plist)"
+          signatures=($(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' appcast.xml))
+          dmgs=("$DMG_ARM" "$DMG_INTEL")
+          [ "${#signatures[@]}" -eq 2 ] || { echo "::error::expected two signatures in the appcast"; exit 1; }
+          for i in 0 1; do
+            printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | tr -d '[:space:]' | "$sign_update" --ed-key-file - --verify "${dmgs[$i]}" "${signatures[$i]}"
+            python3 scripts/check-ed-key.py "$public" "${dmgs[$i]}" "${signatures[$i]}"
+          done
+          case "$VERSION" in *-*) ;; *) mv appcast.xml dist/appcast.xml ;; esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Resolve version
+        run: |
+          version="$(awk -F'"' '/^ *MARKETING_VERSION:/ { print $2; exit }' ../project.yml)"
+          if [ -n "$TAG" ]; then version="${TAG#v}"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # File versions are numeric: 0.4.0-beta.1 -> 0.4.0
+          echo "FILE_VERSION=${version%%-*}" >> "$GITHUB_ENV"
+
+      - name: Test core
+        run: dotnet test tests/Tapline.Core.Tests -c Release
+
+      - name: Publish
+        run: >
+          dotnet publish src/Tapline/Tapline.csproj -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
+          -p:Version="$VERSION" -p:FileVersion="$FILE_VERSION" -p:AssemblyVersion="$FILE_VERSION"
+          -o artifacts/publish
+
+      - name: Installer
+        run: |
+          choco install innosetup --no-progress -y
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //DAppVersion="$VERSION" //DSourceDir="..\\artifacts\\publish" //DOutputDir="..\\artifacts\\dist" installer/Tapline.iss
+          mv "artifacts/dist/Tapline-$VERSION-win-x64-setup.exe" "artifacts/dist/Tapline-$VERSION-Windows-x64-setup.exe"
+          ls -l artifacts/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: windows/artifacts/dist/Tapline-*-Windows-x64-setup.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Release notes
         run: |
+          set -o pipefail
+          version="$(awk -F'"' '/^ *MARKETING_VERSION:/ { print $2; exit }' project.yml)"
+          if [ -n "$TAG" ]; then version="${TAG#v}"; fi
+          release_tag="${TAG:-v$version}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
+          arm="Tapline-$version-AppleSilicon.dmg"
+          intel="Tapline-$version-Intel.dmg"
+          win="Tapline-$version-Windows-x64-setup.exe"
+          for f in "$arm" "$intel" "$win"; do
+            [ -f "dist/$f" ] || { echo "::error::dist/$f is missing"; ls dist; exit 1; }
+          done
+          (cd dist && sha256sum "$arm" "$intel" "$win" | tee SHA256SUMS.txt)
+          base="https://github.com/belugaming/tapline/releases/download/$release_tag"
+          windows_notes="$(awk -v v="## $version" '$0 == v {p=1; next} /^## / {p=0} p' windows/CHANGELOG.md | sed '/./,$!d')"
           {
-            scripts/changelog-section.sh "$VERSION"
+            scripts/changelog-section.sh "$version"
+            if [ -n "$windows_notes" ]; then
+              echo
+              echo "### Windows"
+              echo "$windows_notes"
+            fi
+            echo
+            echo "### Download"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| **Mac with Apple Silicon** (M1 and later) · Apple 芯片的 Mac | [$arm]($base/$arm) |"
+            echo "| **Mac with Intel** · Intel 芯片的 Mac | [$intel]($base/$intel) |"
+            echo "| **Windows 10 / 11** (64-bit) | [$win]($base/$win) |"
+            echo
+            echo "Not sure which Mac you have? Apple menu → **About This Mac**: it shows **Chip** on Apple Silicon and **Processor** on Intel. 不确定是哪种 Mac？苹果菜单 →“关于本机”：显示“芯片”的是 Apple 芯片，显示“处理器”的是 Intel。"
             echo
             echo "### Install"
-            echo "Requires macOS 15 or later, on Apple Silicon or Intel. Open the .dmg and drag **Tapline.app** onto the Applications shortcut. The app is not notarized: open it once, then click **Open Anyway** in **System Settings → Privacy & Security**."
+            echo "**macOS** 15 or later: open the .dmg and drag **Tapline.app** onto the Applications shortcut. The app is not notarized: open it once, then click **Open Anyway** in **System Settings → Privacy & Security**."
             echo
-            echo "需要 macOS 15 及以上，Apple Silicon 或 Intel 芯片均可。打开 .dmg，把 Tapline.app 拖到旁边的“应用程序”图标上。应用未经 Apple 公证：先打开一次，再到“系统设置 → 隐私与安全性”点“仍要打开”。"
+            echo "**Windows**: requires 64-bit Windows 10 or 11 and [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) (free). Install Equalizer APO first and tick your output devices in its Configurator, restart, then run the setup. It is not code-signed yet, so SmartScreen may warn: click **More info → Run anyway**."
             echo
-            echo "Build $BUILD · Xcode $XCODE · SHA-256 \`$(cut -d' ' -f1 dist/SHA256SUMS.txt)\`"
-          } > dist/notes.md
-          cat dist/notes.md
+            echo "**macOS**（15 及以上）：打开 .dmg，把 Tapline.app 拖到旁边的“应用程序”图标上。应用未经 Apple 公证：先打开一次，再到“系统设置 → 隐私与安全性”点“仍要打开”。"
+            echo
+            echo "**Windows**：需要 64 位 Windows 10 或 11，以及免费的 [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)。先安装 Equalizer APO，在它的 Configurator 中勾选输出设备并重启，再运行安装程序。程序还没有代码签名，SmartScreen 可能会拦截：点“更多信息 → 仍要运行”。"
+            echo
+            echo "SHA-256 checksums: SHA256SUMS.txt"
+          } > notes.md
+          cat notes.md
 
       - name: Publish
-        if: github.event_name == 'push'
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$DMG" dist/SHA256SUMS.txt $APPCAST --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes-file dist/notes.md
+          files=(dist/Tapline-* dist/SHA256SUMS.txt)
+          if [ -f dist/appcast.xml ]; then files+=(dist/appcast.xml); fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --notes-file notes.md
+            # Rebuilding a release: take off downloads it no longer has (an older layout).
+            keep="$(printf '%s\n' "${files[@]##*/}")"
+            gh release view "$RELEASE_TAG" --json assets -q '.assets[].name' | while read -r asset; do
+              grep -qxF "$asset" <<< "$keep" || gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+            done
           else
-            gh release create "$GITHUB_REF_NAME" "$DMG" dist/SHA256SUMS.txt $APPCAST \
-              --title "Tapline $VERSION" --notes-file dist/notes.md $prerelease
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              --title "Tapline $VERSION" --notes-file notes.md $prerelease
           fi

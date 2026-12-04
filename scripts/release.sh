@@ -10,11 +10,10 @@
 # with the matching CHANGELOG section as notes. Versions with a suffix
 # (e.g. 0.3.0-beta.1) are published as pre-releases.
 #
-# Every release ships for Apple Silicon and Intel (one universal app; release.yml
-# fails if a slice is missing) and for Windows, under the same version.
+# Every release is one GitHub release with three downloads: the Mac app for Apple
+# Silicon, the Mac app for Intel and the Windows installer, all of the same version.
 # windows/CHANGELOG.md's "## Unreleased" becomes "## <version>" (with a stock line
-# when it has no entries), Tapline.csproj gets the version and windows-v<version>
-# is tagged on the same commit, which runs .github/workflows/release-windows.yml.
+# when it has no entries) and Tapline.csproj gets the version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -37,8 +36,6 @@ fail() { echo "error: $*" >&2; exit 1; }
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "tag $tag already exists"
 [[ "$version" != "$current" ]] || fail "project.yml is already at $version"
 
-windows_tag="windows-$tag"
-git rev-parse -q --verify "refs/tags/$windows_tag" >/dev/null && fail "tag $windows_tag already exists"
 windows_unreleased="$(awk '/^## Unreleased/{f=1;next} /^## /{if(f)exit} f' windows/CHANGELOG.md | grep -c '[^[:space:]]' || true)"
 
 # Whether version $1 is newer than $2. Compares major.minor.patch first; with the same
@@ -100,9 +97,8 @@ git add windows/CHANGELOG.md windows/src/Tapline/Tapline.csproj
 
 git commit -q -m "Release $tag"
 git tag -a "$tag" -m "Tapline $version"
-git tag -a "$windows_tag" -m "Tapline for Windows $version"
-echo "Tagged $tag and $windows_tag ($current -> $version)."
-tags=("$tag" "$windows_tag")
+echo "Tagged $tag ($current -> $version)."
+tags=("$tag")
 
 if [[ "$push" == "--push" ]]; then
   git push origin main "${tags[@]}"

@@ -84,7 +84,7 @@ Tapline 也有 Windows 10 和 11 版，页面和 macOS 版一样，基于 Equali
 
 以下是 macOS 的安装步骤。Windows 请看[在 Windows 上安装](#在-windows-上安装)。
 
-1. 从[最新版本](https://github.com/belugaming/tapline/releases/latest)下载 `Tapline-x.y.z.dmg`。
+1. 从[最新版本](https://github.com/belugaming/tapline/releases/latest)下载：Apple 芯片（M1 及以后）的 Mac 选 `Tapline-x.y.z-AppleSilicon.dmg`，Intel 芯片的 Mac 选 `Tapline-x.y.z-Intel.dmg`。不确定的话，看苹果菜单 →“关于本机”：显示“芯片”的是 Apple 芯片，显示“处理器”的是 Intel。
 2. 打开它，把 **Tapline.app** 拖到旁边的 **应用程序** 图标上。
 3. 打开 Tapline。发布版还没有经过 Apple 公证，所以第一次打开会被系统拦下。到 **系统设置 → 隐私与安全性**，拉到最下面，在 Tapline 的提示旁边点 **仍要打开**。（从 macOS 15 开始，右键选"打开"已经不能绕过这个检查。）
 
@@ -128,7 +128,7 @@ Windows 没有 macOS 进程截取（process tap）那样的接口，所以 Tapli
 ### 在 Windows 上安装
 
 1. 安装 [Equalizer APO](https://sourceforge.net/projects/equalizerapo/)。安装结束时会弹出 Configurator：勾选你要用的输出设备（音箱、耳机……），然后重启 Windows。
-2. 在[发布页](https://github.com/belugaming/tapline/releases?q=windows)中找到标题以 “Tapline for Windows” 开头的最新版本，下载 `Tapline-x.y.z-win-x64-setup.exe` 并运行。程序还没有代码签名，SmartScreen 可能会拦截：点 **更多信息 → 仍要运行**。
+2. 从[最新版本](https://github.com/belugaming/tapline/releases/latest)下载 `Tapline-x.y.z-Windows-x64-setup.exe` 并运行。程序还没有代码签名，SmartScreen 可能会拦截：点 **更多信息 → 仍要运行**。
 3. 打开 Tapline。如果 Equalizer APO 里已经有配置，Tapline 会先征求你的同意再替换：点**使用 Tapline**，或者点**把原 EQ 导入为预设，然后使用 Tapline**，把原来的 EQ 留成一个预设。原配置还会备份为 `config-before-tapline.txt`，可以在 **设备 → 音频引擎** 中恢复。
 4. 放点音乐，选一个预设，或者接着看下面的[教程](#教程)。
 
@@ -580,9 +580,9 @@ dotnet publish src/Tapline/Tapline.csproj -c Release -r win-x64 --self-contained
 scripts/release.sh 0.2.0 --push
 ```
 
-这个脚本会检查 `main` 分支有没有未提交的改动，然后更新版本号，把 Unreleased 整理成 `0.2.0`，提交、打 `v0.2.0` 标签并推送。接着[发布工作流](.github/workflows/release.yml)会在 GitHub 的 macOS 服务器上测试、编译，把 .dmg 磁盘映像连同这一段更新日志发布到 Releases。带后缀的版本（比如 `0.3.0-beta.1`）会标记为预发布版。每次推送到 `main`，[CI 工作流](.github/workflows/ci.yml)都会用 Xcode 27 编译一遍。
+这个脚本会检查 `main` 分支有没有未提交的改动，然后更新版本号，把 Unreleased 整理成 `0.2.0`，提交、打 `v0.2.0` 标签并推送。接着[发布工作流](.github/workflows/release.yml)会分别编译 macOS 版和 Windows 版，在 Releases 里发布一个版本，包含三个下载：`Tapline-0.2.0-AppleSilicon.dmg`、`Tapline-0.2.0-Intel.dmg` 和 `Tapline-0.2.0-Windows-x64-setup.exe`。Mac 版先编译成通用二进制（缺任一架构就失败），再拆成两个磁盘映像，分别签名；自动更新会给每台 Mac 推送对应的版本。带后缀的版本（比如 `0.3.0-beta.1`）会标记为预发布版。每次推送到 `main`，[CI 工作流](.github/workflows/ci.yml)都会用 Xcode 27 编译一遍。
 
-Windows 版和 Mac 版一起发布，版本号相同。每次发布都同时提供 Apple Silicon、Intel 和 Windows 三个版本：Mac 版的应用和 Audio Unit 不是通用二进制就编译失败，`scripts/release.sh` 也总会打上 Windows 的标签。Windows 版的改动记在 [windows/CHANGELOG.md](windows/CHANGELOG.md) 的 **Unreleased** 部分：脚本会把它整理成 `## 0.2.0`（这一段为空时写一句“Windows 版没有改动”），更新 `Tapline.csproj` 里的版本号，并在同一个提交上打 `windows-v0.2.0` 标签。[Windows 发布工作流](.github/workflows/release-windows.yml)随后会在 Windows 服务器上测试、编译，把安装程序发布为 “Tapline for Windows 0.2.0”，并用这一段更新日志作为发布说明。带后缀的版本会标记为预发布版；Windows 版永远不会被标记为最新版本，所以[安装](#安装)里的下载链接始终指向 Mac 版。`windows/` 下的改动由 [Windows 工作流](.github/workflows/windows.yml)在 Windows 上编译。
+Windows 版的改动记在 [windows/CHANGELOG.md](windows/CHANGELOG.md) 的 **Unreleased** 部分：脚本会把它整理成 `## 0.2.0`（为空时写一句“Windows 版没有改动”），并更新 `Tapline.csproj` 里的版本号；发布说明会包含这一段。要把已有的版本改成这种布局，手动运行发布工作流并填上它的标签。`windows/` 下的改动由 [Windows 工作流](.github/workflows/windows.yml)在 Windows 上编译。
 
 ## 已知限制
 
