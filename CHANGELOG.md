@@ -9,6 +9,8 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
 ### Added
 - **Convolution Filter** (Effects): play everything through your own FIR filter from a WAV file, such as a room or headphone correction made in REW, rePhase, DRC-FIR, Acourate or AutoEq, the way Equalizer APO's convolver does on Windows. Import one mono file (the same filter on both channels), one stereo file (left and right), or two mono files named like "Room L" and "Room R". PCM and float WAV files at any sample rate work: Tapline resamples the filter to the output's rate, up to 131,072 taps (2.7 s at 48 kHz). The filter comes after the EQ and plays whether or not the EQ is on; switching it or changing filters crossfades. The card shows its latency (the filter's own delay plus 5 ms) and says when the filter boosts, so you can leave headroom. It is chosen per device, saved in presets with **Include effects**, and stays off on surround speaker layouts. Not in the Audio Unit or on Windows yet.
 
@@ -182,7 +184,8 @@ First public beta.
 ### Fixed
 - Sustained notes no longer wobble on Bluetooth outputs such as AirPods.
 
-[Unreleased]: https://github.com/belugaming/tapline/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/belugaming/tapline/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/belugaming/tapline/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/belugaming/tapline/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/belugaming/tapline/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/belugaming/tapline/compare/v0.6.1...v0.6.2
