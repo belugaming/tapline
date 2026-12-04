@@ -9,9 +9,10 @@
 //
 // Threading model:
 //   - tl_kernel_set_params / tl_kernel_set_speakers / tl_kernel_set_source_gain /
-//     tl_kernel_set_ir_set / tl_kernel_set_fir / tl_kernel_collect: any single non-realtime
-//     thread (the main thread in practice). Lock-free.
-//   - tl_ir_set_create / tl_fir_set_create / tl_ir_set_destroy: any non-realtime thread.
+//     tl_kernel_set_ir_set / tl_kernel_set_fir / tl_kernel_set_filter / tl_kernel_collect: any
+//     single non-realtime thread (the main thread in practice). Lock-free.
+//   - tl_ir_set_create / tl_fir_set_create / tl_filter_set_create / tl_ir_set_destroy: any
+//     non-realtime thread.
 //   - tl_kernel_configure / tl_kernel_reset: only while IO is stopped.
 //   - tl_kernel_read_meters / tl_kernel_copy_analyzer: any thread. Lock-free.
 //   - tl_ioproc / tl_kernel_process: the IO thread (one of the two per kernel).
@@ -39,6 +40,10 @@ extern "C" {
 #define TL_CONV_BLOCK 256
 /// Longest impulse response the convolution uses (at the device rate); longer ones are cut.
 #define TL_CONV_MAX_TAPS 65536
+
+/// Convolution filter (a FIR from a file): the longest one the kernel plays, at the device rate;
+/// longer ones are cut. It runs in partitions of TL_CONV_BLOCK samples, like Virtual Speakers.
+#define TL_FILTER_MAX_TAPS 131072
 
 /// Linear-phase EQ: its two FIR lengths (tl_params.linear_phase, tl_linear_phase_taps).
 #define TL_LIN_LOW_LATENCY 1
@@ -133,6 +138,9 @@ typedef struct {
     /// there is a FIR). Stereo layouts only: a multichannel speaker layout keeps the stages. The FIR holds the preamp; the stages and `preamp` must describe the same
     /// curve, as the kernel switches between them.
     int32_t linear_phase;
+    /// Convolves the stereo pair with the FIR from tl_kernel_set_filter, after the EQ. Stereo
+    /// layouts only: never on a multichannel speaker layout.
+    int32_t convolution_enabled;
     /// Filled in while a device is chosen, also when it is switched off, so that switching fades.
     tl_simulation simulation;
     /// After the EQ and Listen As, on every speaker of a multichannel layout.
@@ -194,7 +202,8 @@ typedef struct {
 typedef struct tl_kernel tl_kernel;
 
 /// Impulse responses transformed for the realtime kernel: a pair of virtual speakers
-/// (tl_ir_set_create) or the linear-phase EQ's FIR (tl_fir_set_create).
+/// (tl_ir_set_create), the linear-phase EQ's FIR (tl_fir_set_create) or a convolution filter
+/// (tl_filter_set_create).
 typedef struct tl_ir_set tl_ir_set;
 
 tl_kernel *_Nullable tl_kernel_create(void);
@@ -243,8 +252,8 @@ void tl_ir_set_destroy(tl_ir_set *_Nullable set);
 /// set from now on. A set for another sample rate than the kernel's is ignored.
 void tl_kernel_set_ir_set(tl_kernel *kernel, tl_ir_set *_Nullable set);
 
-/// Frees the sets the IO thread has finished with. Called by tl_kernel_set_ir_set and
-/// tl_kernel_set_fir; call it now and then (e.g. with the meters) so a replaced set does not
+/// Frees the sets the IO thread has finished with. Called by tl_kernel_set_ir_set,
+/// tl_kernel_set_fir and tl_kernel_set_filter; call it now and then (e.g. with the meters) so a replaced set does not
 /// linger.
 void tl_kernel_collect(tl_kernel *kernel);
 
@@ -269,6 +278,16 @@ tl_ir_set *_Nullable tl_fir_set_create(const float *left, const float *_Nullable
 /// owns the set from now on. A set of another length or sample rate is ignored.
 void tl_kernel_set_fir(tl_kernel *kernel, int32_t mode, tl_ir_set *_Nullable set);
 
+/// Prepares a convolution filter for the kernel: `left` and `right` (NULL: the same as `left`)
+/// hold `length` samples each at `sample_rate`, which must be the kernel's (resample first).
+/// `gain` scales both. Only the first TL_FILTER_MAX_TAPS samples are used. Allocates. NULL when
+/// the input is unusable.
+tl_ir_set *_Nullable tl_filter_set_create(const float *left, const float *_Nullable right, uint32_t length, double sample_rate, float gain);
+
+/// Hands the convolution filter (NULL: none) to the IO thread, which crossfades to it. The
+/// kernel owns the set from now on. A set for another sample rate than the kernel's is ignored.
+void tl_kernel_set_filter(tl_kernel *kernel, tl_ir_set *_Nullable set);
+
 /// The IOProc. Pass the kernel as client data. Signature matches AudioDeviceIOProc.
 OSStatus tl_ioproc(AudioObjectID device,
                    const AudioTimeStamp *now,
@@ -279,7 +298,7 @@ OSStatus tl_ioproc(AudioObjectID device,
                    void *_Nullable client_data);
 
 /// For hosts that hand over their own buffers (the Audio Unit): runs the same chain as tl_ioproc
-/// (EQ, Listen as, effects, Virtual Speakers, limiter, meters) in place on `frames` samples of
+/// (EQ, convolution filter, Listen as, effects, Virtual Speakers, limiter, meters) in place on `frames` samples of
 /// non-interleaved channels. `channels[0]` and `channels[1]` are the stereo pair; with one
 /// channel it plays as both sides and gets their average back. Further channels are left alone.
 /// Any number of frames (longer runs are processed TL_MAX_FRAMES at a time). Ignores the
@@ -287,8 +306,9 @@ OSStatus tl_ioproc(AudioObjectID device,
 void tl_kernel_process(tl_kernel *kernel, float *_Nullable const *_Nonnull channels, uint32_t channel_count, uint32_t frames);
 
 /// Samples of delay the kernel adds with `params` once they play (and their impulse responses
-/// and FIR are in): the limiter's look-ahead, Virtual Speakers' partition and the linear-phase
-/// EQ's latency, at the configured rate. For hosts that compensate it, e.g. an Audio Unit's latency.
+/// and FIR are in): the limiter's look-ahead, Virtual Speakers' partition, the convolution
+/// filter's partition (not the delay inside its FIR) and the linear-phase EQ's latency, at the
+/// configured rate. For hosts that compensate it, e.g. an Audio Unit's latency.
 uint32_t tl_kernel_latency(const tl_kernel *kernel, const tl_params *params);
 
 /// Sets kAudioDevicePropertyIOProcStreamUsage for one direction.

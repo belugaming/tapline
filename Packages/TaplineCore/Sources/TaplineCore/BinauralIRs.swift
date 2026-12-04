@@ -231,7 +231,7 @@ public struct BinauralIRs: Equatable, Sendable {
 }
 
 /// Kaiser-windowed sinc interpolation from a tabulated kernel.
-private struct Resampler {
+struct Resampler {
     let ratio: Double
     /// Kernel half-width in input samples.
     let halfWidth: Double

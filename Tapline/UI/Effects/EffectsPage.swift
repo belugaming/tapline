@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct EffectsPage: View {
     @Environment(AppModel.self) private var model
     @State private var importMessage: String?
+    @State private var filterImportMessage: String?
 
     var body: some View {
         let fx = model.settings.effects
@@ -62,6 +63,8 @@ struct EffectsPage: View {
                     }
 
                     virtualSpeakersCard(fx)
+
+                    convolutionCard(fx)
 
                     loudnessCard(fx)
 
@@ -121,6 +124,81 @@ struct EffectsPage: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private func convolutionCard(_ fx: EffectsSettings) -> some View {
+        let current = model.currentConvolution
+        let filters = model.filters.filters
+        return Card(title: "Convolution Filter", subtitle: "Plays everything through a FIR filter from a WAV file: a room or headphone correction made in REW, rePhase, DRC-FIR or another tool. It comes after the EQ.", systemImage: "waveform.path") {
+            Toggle("Enabled", isOn: Binding(get: { fx.convolutionEnabled && current != nil }, set: { model.setConvolution($0) }))
+                .toggleStyle(.switch)
+                .disabled(current == nil || model.speakerLayout != nil)
+            HStack {
+                Picker("Filter", selection: Binding(get: { current?.id ?? "" }, set: { filterImportMessage = nil; model.chooseConvolution($0) })) {
+                    if current == nil {
+                        Text("None").tag("")
+                    }
+                    ForEach(filters) { Text($0.name).tag($0.id) }
+                }
+                .frame(maxWidth: 320, alignment: .leading)
+                .disabled(filters.isEmpty)
+                Spacer()
+                Button("Import…") { importFilter() }
+                    .help("A mono WAV file (played on both channels), a stereo file (left and right), or two mono files (left and right)")
+            }
+            Text(current.map { Self.detail($0, deviceRate: model.engine.sampleRate) } ?? String(localized: "Import a filter as a WAV file: mono for both channels, stereo for left and right, or two mono files named like “… L” and “… R”. Tapline converts it to the output's sample rate."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let current {
+                if current.peakGainDB > 0.05 {
+                    Label("This filter boosts some frequencies by up to \(Format.gain(current.peakGainDB)). Keep the limiter on, or lower Output Gain by as much, so loud music cannot clip.", systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Button("Remove “\(current.name)”", role: .destructive) { model.removeConvolution(current.id) }
+                    Spacer()
+                }
+            }
+            if model.speakerLayout != nil {
+                Label("The filter covers a stereo pair and stays off on this speaker layout.", systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = filterImportMessage ?? (fx.convolutionEnabled ? model.convolutionProblem : nil) {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private static func detail(_ filter: ConvolutionFilterInfo, deviceRate: Double) -> String {
+        let channels = filter.isStereo ? String(localized: "Stereo (left and right)") : String(localized: "Mono (both channels)")
+        let rate = Format.sampleRate(filter.sampleRate)
+        let taps = String(format: String(localized: "%@ taps"), filter.length.formatted())
+        // The filter's own delay, plus the block its convolution adds.
+        let seconds = filter.delaySeconds + Double(DSPKernel.convolutionLatency) / max(deviceRate, 8000)
+        let latency = String(format: String(localized: "%.0f ms latency"), seconds * 1000)
+        return "\(channels) · \(rate) · \(taps) · \(latency)"
+    }
+
+    private func importFilter() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.wav]
+        panel.allowsMultipleSelection = true
+        panel.message = String(localized: "Choose a mono or stereo filter, or two mono files (left and right).")
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        do {
+            try model.importConvolution(from: panel.urls)
+            filterImportMessage = nil
+        } catch {
+            filterImportMessage = ConvolutionLibrary.message(for: error)
         }
     }
 

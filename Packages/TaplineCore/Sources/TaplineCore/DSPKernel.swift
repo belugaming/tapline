@@ -72,6 +72,9 @@ public final class DSPKernel: @unchecked Sendable {
     public static let analyzerCapacity = Int(TL_ANALYZER_SIZE)
     /// Samples of delay Virtual Speakers add while they are on.
     public static let virtualSpeakerLatency = Int(TL_CONV_BLOCK)
+    /// Samples of delay the convolution filter adds while it is on, on top of the delay inside
+    /// the filter itself (`ConvolutionFilter.delay`).
+    public static let convolutionLatency = Int(TL_CONV_BLOCK)
     /// Channels of a multichannel output the kernel processes.
     public static let maxChannels = Int(TL_MAX_CHANNELS)
 
@@ -87,6 +90,9 @@ public final class DSPKernel: @unchecked Sendable {
     /// Identifies the virtual-speaker set last handed to the kernel; nil when there is none
     /// or a reconfigure for another sample rate dropped it.
     public private(set) var virtualSpeakersKey: String?
+    /// Identifies the convolution filter last handed to the kernel; nil when there is none or a
+    /// reconfigure for another sample rate dropped it.
+    public private(set) var convolutionKey: String?
     /// What the linear-phase FIRs last handed to the kernel were made from, by length; none when
     /// there is none or a reconfigure for another sample rate dropped it.
     public private(set) var linearPhaseSpecs: [FilterPhase: LinearPhaseEQ.Spec] = [:]
@@ -139,6 +145,7 @@ public final class DSPKernel: @unchecked Sendable {
         let rate = sampleRate < 8000 ? 48_000 : sampleRate
         if rate != self.sampleRate {
             virtualSpeakersKey = nil
+            convolutionKey = nil
             linearPhaseSpecs = [:]
         }
         self.sampleRate = rate
@@ -172,6 +179,30 @@ public final class DSPKernel: @unchecked Sendable {
         tl_kernel_set_ir_set(pointer, set)
     }
 
+    /// Hands a convolution filter (nil: none) to the IO thread, which crossfades to it. `key`
+    /// identifies the filter and its preparation: handing over the same key again does nothing.
+    /// Resamples first if `filter` is not at the configured rate.
+    public func setConvolution(_ filter: ConvolutionFilter?, gain: Float = 1, key: String?) {
+        guard key != convolutionKey else { return }
+        convolutionKey = key
+        guard var filter, filter.length > 0 else {
+            tl_kernel_set_filter(pointer, nil)
+            return
+        }
+        if filter.sampleRate != sampleRate { filter = filter.resampled(to: sampleRate) }
+        let length = UInt32(min(filter.length, ConvolutionFilter.maxLength))
+        let rate = sampleRate
+        let set: OpaquePointer? = filter.left.withUnsafeBufferPointer { l in
+            if let right = filter.right {
+                return right.withUnsafeBufferPointer { r in
+                    tl_filter_set_create(l.baseAddress!, r.baseAddress!, length, rate, gain)
+                }
+            }
+            return tl_filter_set_create(l.baseAddress!, nil, length, rate, gain)
+        }
+        tl_kernel_set_filter(pointer, set)
+    }
+
     /// Hands the FIRs of one linear-phase length to the IO thread, which crossfades to them.
     /// FIRs for another rate than the configured one are dropped.
     public func setLinearPhase(_ fir: PreparedFIR) {
@@ -200,10 +231,11 @@ public final class DSPKernel: @unchecked Sendable {
     /// Samples of delay the kernel adds at the configured rate with Virtual Speakers on or off and
     /// the EQ at `phase`, once that plays: the limiter's look-ahead and what the convolutions add.
     /// What a host compensates (the Audio Unit's latency).
-    public func latency(virtualSpeakers: Bool, phase: FilterPhase) -> Int {
+    public func latency(virtualSpeakers: Bool, phase: FilterPhase, convolution: Bool = false) -> Int {
         var p = tl_params()
         tl_params_init(&p)
         p.virtual_speakers_enabled = virtualSpeakers ? 1 : 0
+        p.convolution_enabled = convolution ? 1 : 0
         p.linear_phase = phase.kernelMode
         return Int(tl_kernel_latency(pointer, &p))
     }

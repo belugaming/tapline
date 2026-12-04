@@ -14,6 +14,9 @@
 // Virtual speakers: partitions of TL_CONV_BLOCK samples, up to TL_CONV_MAX_TAPS in all.
 #define TL_CONV_MAX_PARTS (TL_CONV_MAX_TAPS / TL_CONV_BLOCK)  // power of two
 _Static_assert((TL_CONV_MAX_PARTS & (TL_CONV_MAX_PARTS - 1)) == 0, "the delay line is a power-of-two ring");
+// Convolution filter: the same partitions, up to TL_FILTER_MAX_TAPS in all.
+#define TL_FILTER_MAX_PARTS (TL_FILTER_MAX_TAPS / TL_CONV_BLOCK)  // power of two
+_Static_assert((TL_FILTER_MAX_PARTS & (TL_FILTER_MAX_PARTS - 1)) == 0, "the delay line is a power-of-two ring");
 _Static_assert((TL_LIN_PARTS & (TL_LIN_PARTS - 1)) == 0, "the delay line is a power-of-two ring");
 _Static_assert(TL_LIN_MIN_TAPS / TL_LIN_PARTS >= 16, "partitions of at least 16 samples");
 
@@ -39,8 +42,8 @@ static tl_ir_set tl_no_set;
 // delay line; every output block is the sum over partitions of IR spectrum x delayed input
 // spectrum, transformed back, so the output lags the input by `block` samples. The main
 // thread publishes sets through `pending` and frees what the IO thread returns through
-// `retired`; everything else is IO-thread state. Virtual Speakers and the linear-phase EQ
-// each have one.
+// `retired`; everything else is IO-thread state. Virtual Speakers, the convolution filter and
+// each length of the linear-phase EQ have one.
 typedef struct {
     uint32_t block;
     uint32_t log2n;                // of the transform size, 2 * block
@@ -143,6 +146,11 @@ struct tl_kernel {
     float vs_mix;                  // 0 = dry ... 1 = convolved
     float vs_mix_step;
     uint32_t vs_warmup;            // samples before the convolved signal may fade in
+
+    // Convolution filter: a FIR per channel, after the EQ. Fades like Virtual Speakers.
+    tl_conv cf;
+    float cf_mix;
+    uint32_t cf_warmup;
 
     // Linear-phase EQ: a path per FIR length (see tl_lin_path). The stages (minimum phase)
     // play until the requested FIR is there.
@@ -356,6 +364,12 @@ static tl_ir_set *ir_set_build(const float *const *irs, uint32_t paths, uint32_t
 tl_ir_set *tl_ir_set_create(const float *const *irs, uint32_t length, double sample_rate, float gain) {
     if (length > TL_CONV_MAX_TAPS) length = TL_CONV_MAX_TAPS;
     return ir_set_build(irs, 4, length, TL_CONV_BLOCK, sample_rate, gain);
+}
+
+tl_ir_set *tl_filter_set_create(const float *left, const float *right, uint32_t length, double sample_rate, float gain) {
+    if (length > TL_FILTER_MAX_TAPS) length = TL_FILTER_MAX_TAPS;
+    const float *irs[2] = { left, right ? right : left };
+    return ir_set_build(irs, right && right != left ? 2 : 1, length, TL_CONV_BLOCK, sample_rate, gain);
 }
 
 void tl_ir_set_destroy(tl_ir_set *set) {
@@ -669,6 +683,7 @@ tl_kernel *tl_kernel_create(void) {
     tl_kernel *k = calloc(1, sizeof(tl_kernel));
     if (!k) return NULL;
     if (!conv_init(&k->vs, TL_CONV_BLOCK, TL_CONV_MAX_PARTS, 1)) { free(k); return NULL; }
+    if (!conv_init(&k->cf, TL_CONV_BLOCK, TL_FILTER_MAX_PARTS, 0)) { conv_free(&k->vs); free(k); return NULL; }
     for (int i = 0; i < 3; i++) tl_params_init(&k->slots[i]);
     k->front = 0;
     atomic_store(&k->middle, 1);
@@ -691,6 +706,7 @@ tl_kernel *tl_kernel_create(void) {
 
 void tl_kernel_destroy(tl_kernel *k) {
     conv_free(&k->vs);
+    conv_free(&k->cf);
     for (int m = 0; m < TL_LIN_MODES; m++) {
         conv_free(&k->lin[m].conv);
         free(k->lin[m].ring);
@@ -920,6 +936,10 @@ void tl_kernel_configure(tl_kernel *k, double sample_rate, const tl_layout *layo
     k->vs_mix = 0.0f;
     k->vs_mix_step = (float)(1.0 / (0.030 * sample_rate));
 
+    // Convolution filter: the same.
+    conv_configure(&k->cf, sample_rate, 0.050f);
+    k->cf_mix = 0.0f;
+
     // Linear-phase EQ: the same for its FIR, and it starts on the stages. 30 ms to switch
     // between the two, 50 ms between two FIRs.
     configure_linear_phase(k, sample_rate);
@@ -936,12 +956,17 @@ void tl_kernel_set_ir_set(tl_kernel *k, tl_ir_set *set) {
     conv_hand_over(&k->vs, set);
 }
 
+void tl_kernel_set_filter(tl_kernel *k, tl_ir_set *set) {
+    conv_hand_over(&k->cf, set);
+}
+
 void tl_kernel_set_fir(tl_kernel *k, int32_t mode, tl_ir_set *set) {
     conv_hand_over(&k->lin[clamp_mode(mode) - 1].conv, set);
 }
 
 void tl_kernel_collect(tl_kernel *k) {
     conv_collect(&k->vs);
+    conv_collect(&k->cf);
     for (int m = 0; m < TL_LIN_MODES; m++) conv_collect(&k->lin[m].conv);
 }
 
@@ -1687,33 +1712,34 @@ static void run_eq(tl_kernel *k, const tl_params *p, uint32_t frames, uint64_t a
     }
 }
 
-// MARK: - Virtual speakers (IO thread)
+// MARK: - Virtual speakers and the convolution filter (IO thread)
 
-// Crossfades between the dry signal and the convolved one: the convolved signal lags by
-// TL_CONV_BLOCK samples, so it fades in only once its first block is out.
-static void run_virtual_speakers(tl_kernel *k, const tl_params *p, float *l, float *r, uint32_t frames) {
-    tl_conv *c = &k->vs;
-    conv_pick_up(c, k->sample_rate, k->vs_mix > 0.0f);
-    // A headphone effect: never on a multichannel speaker layout.
-    const int wanted = p->virtual_speakers_enabled && !k->mc_active && c->cur && !c->removing;
-    if (!c->cur || (!wanted && k->vs_mix <= 0.0f)) {
+// Crossfades between the dry signal and the one convolved by `c`, in place: the convolved
+// signal lags by the engine's block, so it fades in only once its first block is out.
+// `enabled`: whether the effect should play; it does once the engine has a set.
+static void run_convolver(tl_kernel *k, tl_conv *c, float *mix_state, uint32_t *warmup, int enabled,
+                          float *l, float *r, uint32_t frames) {
+    conv_pick_up(c, k->sample_rate, *mix_state > 0.0f);
+    const int wanted = enabled && c->cur && !c->removing;
+    if (!c->cur || (!wanted && *mix_state <= 0.0f)) {
         // Dry: finish a change that waited for the fade-out and stop convolving.
         conv_settle(c);
-        k->vs_mix = 0.0f;
+        *mix_state = 0.0f;
         if (c->running) conv_reset(c);
         return;
     }
     if (!c->running) {
         c->running = 1;
-        k->vs_warmup = c->block;
+        *warmup = c->block;
     }
     conv_process(c, l, r, k->wet_l, k->wet_r, frames);
     const float target = wanted ? 1.0f : 0.0f;
     const float mix_step = k->vs_mix_step;
-    float mix = k->vs_mix;
+    float mix = *mix_state;
+    uint32_t wait = *warmup;
     for (uint32_t i = 0; i < frames; i++) {
-        if (k->vs_warmup > 0) {
-            k->vs_warmup--;
+        if (wait > 0) {
+            wait--;
         } else if (mix < target) {
             mix = fminf(target, mix + mix_step);
         } else if (mix > target) {
@@ -1722,7 +1748,19 @@ static void run_virtual_speakers(tl_kernel *k, const tl_params *p, float *l, flo
         l[i] += mix * (k->wet_l[i] - l[i]);
         r[i] += mix * (k->wet_r[i] - r[i]);
     }
-    k->vs_mix = mix;
+    *mix_state = mix;
+    *warmup = wait;
+}
+
+// A headphone effect: never on a multichannel speaker layout.
+static void run_virtual_speakers(tl_kernel *k, const tl_params *p, float *l, float *r, uint32_t frames) {
+    run_convolver(k, &k->vs, &k->vs_mix, &k->vs_warmup, p->virtual_speakers_enabled && !k->mc_active, l, r, frames);
+}
+
+// The convolution filter covers the stereo pair: on a multichannel speaker layout it stays
+// off, or the front pair would lag the other speakers.
+static void run_convolution_filter(tl_kernel *k, const tl_params *p, float *l, float *r, uint32_t frames) {
+    run_convolver(k, &k->cf, &k->cf_mix, &k->cf_warmup, p->convolution_enabled && !k->mc_active, l, r, frames);
 }
 
 // Clamps to +-limit; NaN and infinities become silence.
@@ -1757,6 +1795,10 @@ static void process_pair(tl_kernel *k, const tl_params *p, const tl_speakers *sp
     // 2 + 3. Pre analyzer, preamp + EQ (minimum or linear phase, see run_eq).
     uint64_t pos = atomic_load_explicit(&k->ana_pos, memory_order_relaxed);
     run_eq(k, p, frames, pos);
+
+    // 3a. Convolution filter: a FIR from a file on the stereo pair, whether or not the EQ is
+    //     bypassed.
+    run_convolution_filter(k, p, l, r, frames);
 
     // 3b. Device simulation ("Listen as"): make-up gain, the device's filters and its stereo
     //     width, on top of the EQ whether or not that is bypassed. Switching crossfades like the EQ.
@@ -2215,6 +2257,7 @@ void tl_kernel_process(tl_kernel *k, float *const *channels, uint32_t channel_co
 uint32_t tl_kernel_latency(const tl_kernel *k, const tl_params *params) {
     uint32_t latency = k->lim_lookahead;
     if (params->virtual_speakers_enabled) latency += k->vs.block;
+    if (params->convolution_enabled) latency += k->cf.block;
     if (params->linear_phase == TL_LIN_LOW_LATENCY || params->linear_phase == TL_LIN_HIGH_PRECISION) {
         const tl_lin_path *path = &k->lin[params->linear_phase - 1];
         // A length the kernel has no memory for keeps playing the stages.

@@ -124,6 +124,11 @@ public struct EffectsSettings: Codable, Hashable, Sendable {
     public var virtualSpeakersEnabled: Bool = false
     /// The impulse responses: a built-in set's id or an imported set's.
     public var virtualSpeakers: String = EffectsSettings.defaultVirtualSpeakers
+    /// Convolves the output with a FIR filter from a WAV file (a room or headphone correction
+    /// made elsewhere), after the EQ. Stereo outputs only.
+    public var convolutionEnabled: Bool = false
+    /// The imported filter's id; empty: none chosen.
+    public var convolution: String = ""
     public var limiterEnabled: Bool = true
     public var limiterCeilingDB: Double = -0.3
     public var outputGainDB: Double = 0
@@ -153,6 +158,8 @@ public struct EffectsSettings: Codable, Hashable, Sendable {
         crossfeed = try c.decodeIfPresent(Double.self, forKey: .crossfeed) ?? d.crossfeed
         virtualSpeakersEnabled = try c.decodeIfPresent(Bool.self, forKey: .virtualSpeakersEnabled) ?? d.virtualSpeakersEnabled
         virtualSpeakers = try c.decodeIfPresent(String.self, forKey: .virtualSpeakers) ?? d.virtualSpeakers
+        convolutionEnabled = try c.decodeIfPresent(Bool.self, forKey: .convolutionEnabled) ?? d.convolutionEnabled
+        convolution = try c.decodeIfPresent(String.self, forKey: .convolution) ?? d.convolution
         limiterEnabled = try c.decodeIfPresent(Bool.self, forKey: .limiterEnabled) ?? d.limiterEnabled
         limiterCeilingDB = try c.decodeIfPresent(Double.self, forKey: .limiterCeilingDB) ?? d.limiterCeilingDB
         outputGainDB = try c.decodeIfPresent(Double.self, forKey: .outputGainDB) ?? d.outputGainDB

@@ -9,6 +9,9 @@ GitHub release notes, so write entries for users.
 
 ## [Unreleased]
 
+### Added
+- **Convolution Filter** (Effects): play everything through your own FIR filter from a WAV file, such as a room or headphone correction made in REW, rePhase, DRC-FIR, Acourate or AutoEq, the way Equalizer APO's convolver does on Windows. Import one mono file (the same filter on both channels), one stereo file (left and right), or two mono files named like "Room L" and "Room R". PCM and float WAV files at any sample rate work: Tapline resamples the filter to the output's rate, up to 131,072 taps (2.7 s at 48 kHz). The filter comes after the EQ and plays whether or not the EQ is on; switching it or changing filters crossfades. The card shows its latency (the filter's own delay plus 5 ms) and says when the filter boosts, so you can leave headroom. It is chosen per device, saved in presets with **Include effects**, and stays off on surround speaker layouts. Not in the Audio Unit or on Windows yet.
+
 ## [0.8.0] - 2026-12-01
 
 **This version runs on Macs with Apple Silicon only.** Intel Macs keep 0.7.0 and are not offered this update.

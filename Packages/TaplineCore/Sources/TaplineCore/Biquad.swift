@@ -214,6 +214,8 @@ extension DSPSettings {
         p.crossfeed_enabled = effects.crossfeedEnabled && !effects.virtualSpeakersEnabled ? 1 : 0
         p.virtual_speakers_enabled = effects.virtualSpeakersEnabled ? 1 : 0
         p.crossfeed = Float(effects.crossfeed.clamped(to: 0...1))
+        // The filter comes separately (DSPKernel.setConvolution); without one nothing plays.
+        p.convolution_enabled = effects.convolutionEnabled && !effects.convolution.isEmpty ? 1 : 0
         p.limiter_enabled = effects.limiterEnabled ? 1 : 0
         p.limiter_ceiling = Float(dbToLinear(effects.limiterCeilingDB.clamped(to: -12...0)))
         // The FIR comes separately (DSPKernel.setLinearPhase); the stages play until it is there.

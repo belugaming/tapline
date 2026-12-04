@@ -111,9 +111,12 @@ private struct EngineInfoCard: View {
                 }
                 GridRow {
                     Text("Added latency").foregroundStyle(.secondary)
-                    // Virtual Speakers add one convolution block while they are on.
+                    // Virtual Speakers add one convolution block while they are on; so does the
+                    // convolution filter, on top of the delay inside the filter itself.
+                    let filter = model.settings.effects.convolutionEnabled && model.speakerLayout == nil ? model.currentConvolution : nil
                     let frames = model.engine.latencyFrames + (model.settings.effects.virtualSpeakersEnabled ? DSPKernel.virtualSpeakerLatency : 0)
-                    Text(String(format: "%.1f ms", Double(frames) / max(model.engine.sampleRate, 1) * 1000))
+                        + (filter == nil ? 0 : DSPKernel.convolutionLatency)
+                    Text(String(format: "%.1f ms", (Double(frames) / max(model.engine.sampleRate, 1) + (filter?.delaySeconds ?? 0)) * 1000))
                 }
                 GridRow {
                     Text("Tapped streams").foregroundStyle(.secondary)

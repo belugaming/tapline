@@ -537,6 +537,24 @@
 "Choose one file, or two stereo files (one per speaker)." = "请选择一个文件，或两个立体声文件（每只音箱一个）。";
 "That is not a WAV file Tapline can read (PCM or 32/64-bit float)." = "这不是 Tapline 能读取的 WAV 文件（需要 PCM 或 32/64 位浮点）。";
 
+/* Convolution filter */
+"Convolution Filter" = "卷积滤波器";
+"Plays everything through a FIR filter from a WAV file: a room or headphone correction made in REW, rePhase, DRC-FIR or another tool. It comes after the EQ." = "让所有声音经过一个来自 WAV 文件的 FIR 滤波器：用 REW、rePhase、DRC-FIR 等工具做好的房间或耳机校正。它排在 EQ 之后。";
+"Filter" = "滤波器";
+"A mono WAV file (played on both channels), a stereo file (left and right), or two mono files (left and right)" = "单声道 WAV 文件（两个声道共用）、立体声文件（左、右各一），或两个单声道文件（左和右）";
+"Import a filter as a WAV file: mono for both channels, stereo for left and right, or two mono files named like “… L” and “… R”. Tapline converts it to the output's sample rate." = "导入 WAV 格式的滤波器：单声道文件用于两个声道，立体声文件分别用于左、右声道，也可以选两个单声道文件（文件名类似“… L”和“… R”）。Tapline 会把它转换到输出设备的采样率。";
+"This filter boosts some frequencies by up to %@. Keep the limiter on, or lower Output Gain by as much, so loud music cannot clip." = "这个滤波器对部分频率的提升最多达 %@。请保持限幅器开启，或把输出增益降低同样的幅度，以免响亮的音乐削波。";
+"The filter covers a stereo pair and stays off on this speaker layout." = "滤波器只处理一对立体声声道，在这个音箱布局上保持关闭。";
+"Stereo (left and right)" = "立体声（左、右各一）";
+"Mono (both channels)" = "单声道（两个声道共用）";
+"%@ taps" = "%@ 抽头";
+"%.0f ms latency" = "延迟 %.0f 毫秒";
+"Choose a mono or stereo filter, or two mono files (left and right)." = "选择一个单声道或立体声滤波器，或两个单声道文件（左和右）。";
+"Imported filter" = "导入的滤波器";
+"That file has %lld channels. Tapline reads a mono filter (played on both channels), a stereo filter (left and right), or two mono files (left, then right)." = "这个文件有 %lld 个声道。Tapline 能读取单声道滤波器（两个声道共用）、立体声滤波器（左、右各一），或两个单声道文件（先左后右）。";
+"That filter is silent, on one channel at least." = "这个滤波器是静音的，至少有一个声道如此。";
+"Choose one file, or two mono files (left and right)." = "请选择一个文件，或两个单声道文件（左和右）。";
+
 /* Listen As (device simulation) */
 "Listen As" = "模拟试听";
 "Listen as" = "模拟试听";
